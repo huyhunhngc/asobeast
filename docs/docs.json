@@ -116,6 +116,7 @@
               "install/docker-compose",
               "install/railway",
               "install/published-images",
+              "install/apple-container",
               "install/local-development",
               "install/upgrade"
             ]

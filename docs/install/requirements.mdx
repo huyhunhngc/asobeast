@@ -5,7 +5,7 @@ icon: server
 keywords: ["requirements","docker","memory","postgresql","redis","self-hosted"]
 ---
 
-Docker with the Compose plugin is the only hard requirement. PostgreSQL, Redis, the API and the web app all ship inside the stack, so there is nothing else to install.
+Docker with the Compose plugin is the primary requirement on Linux and Windows. On Apple Silicon Macs running macOS 26 or newer, [Apple container](/install/apple-container) is also supported as an alternative runtime. PostgreSQL, Redis, the API and the web app all ship inside the stack, so there is nothing else to install.
 
 ## What do you need to run AsoBeast?
 
@@ -96,5 +96,9 @@ The browser reaches the API through `/api/backend/*` on the web origin, which fo
 
   <Card title="Deploy on Railway" icon="train-front" href="/install/railway">
     The published images on Railway in one click, with no server to manage.
+  </Card>
+
+  <Card title="Run with Apple container" icon="cpu" href="/install/apple-container">
+    Run development datastores or the full stack natively on Apple Silicon Macs.
   </Card>
 </CardGroup>

@@ -100,6 +100,7 @@ docker-compose*.yml  dev services, the built stack, the published image stack, t
 ```bash
 pnpm env:dev                    # writes .env, apps/api/.env and apps/web/.env from the examples; keeps existing files
 docker compose -f docker-compose.dev.yml up -d
+pnpm container:up:dev           # alternative on macOS 26+ Apple Silicon via scripts/apple-container.sh
 pnpm install
 pnpm dev                        # shared (tsup watch) + api + web; pnpm --filter api dev or --filter web dev for one
 pnpm build

@@ -57,6 +57,13 @@
     "compose:up:prod": "docker compose -f docker-compose.yml up",
     "compose:build:dev": "docker compose -f docker-compose.dev.yml up --build -d",
     "compose:build:prod": "docker compose -f docker-compose.yml up --build -d",
+    "container:up:dev": "bash scripts/apple-container.sh dev up",
+    "container:down:dev": "bash scripts/apple-container.sh dev down",
+    "container:up:prod": "bash scripts/apple-container.sh prod up",
+    "container:build:prod": "bash scripts/apple-container.sh prod up --build",
+    "container:up:pull": "bash scripts/apple-container.sh pull up",
+    "container:down:prod": "bash scripts/apple-container.sh prod down",
+    "container:status": "bash scripts/apple-container.sh status",
     "prepare": "husky"
   },
   "devDependencies": {

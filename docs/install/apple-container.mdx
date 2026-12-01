@@ -1,0 +1,136 @@
+---
+title: Run with Apple container
+description: "Run AsoBeast natively on Apple Silicon Macs (macOS 26 or newer) using Apple's container CLI instead of Docker Desktop."
+icon: cpu
+keywords: ["apple container","macos","apple silicon","self-host","local development"]
+---
+
+Apple `container` runs OCI Linux containers in lightweight virtual machines using macOS Virtualization. On Apple Silicon Macs running macOS 26 or newer, `scripts/apple-container.sh` runs either the development datastores or the full AsoBeast stack without Docker Desktop.
+
+## Prerequisites
+
+| Requirement | Value | Notes |
+| --- | --- | --- |
+| Mac hardware | Apple Silicon (`arm64`) | Intel Macs are not supported by Apple `container` |
+| macOS | 26 or newer | Required for multi-network container communication |
+| Apple `container` CLI | Installed via Homebrew | `brew install container` |
+| `jq` | Included on macOS 15 or newer | Used to read `container inspect` addresses and `package.json` |
+
+Initialize the kernel and start the background service once before running any stack command:
+
+```bash
+brew install container
+container system kernel set --recommended
+container system start
+```
+
+To keep the runtime started across logins, use `brew services start container` after setting the kernel.
+
+## Development datastores
+
+For local development with `pnpm dev`, start only PostgreSQL and Redis in Apple `container`. Both bind strictly to `127.0.0.1` on ports `5433` and `6380`, matching `docker-compose.dev.yml` and `apps/api/.env.example`.
+
+```bash
+pnpm container:up:dev
+```
+
+Stop and remove the development containers while preserving the `asobeast-dev-pgdata` and `asobeast-dev-redisdata` volumes:
+
+```bash
+pnpm container:down:dev
+```
+
+Pass `--volumes` directly to the script when you want a clean database and Redis reset:
+
+```bash
+bash scripts/apple-container.sh dev down --volumes
+```
+
+The development containers use separate names (`asobeast-dev-postgres`, `asobeast-dev-redis`) and separate volumes from the full stack, so starting or resetting development never touches self-hosted data.
+
+## Self-host the full stack
+
+Both the published images workflow and the build from source workflow read the root `.env` file. Generate the two required secrets first:
+
+```bash
+printf 'POSTGRES_PASSWORD=%s\nAUTH_SECRET=%s\n' "$(openssl rand -hex 32)" "$(openssl rand -hex 32)" > .env
+chmod 600 .env
+```
+
+### Run published images
+
+To pull the release images from GitHub Container Registry and start all four services:
+
+```bash
+pnpm container:up:pull
+```
+
+Open `http://localhost:3001` (or the port `ASOBEAST_PORT` names in `.env`). The first account becomes the owner, and registration closes automatically afterwards unless `AUTH_ALLOW_REGISTRATION=true`.
+
+<Note>
+  Safari drops the session cookie over plain `http://localhost`, so use Chrome or Firefox for local evaluation or terminate TLS in front of the stack.
+</Note>
+
+### Build from source
+
+To compile both application images locally with `container build` and start the stack:
+
+```bash
+pnpm container:build:prod
+```
+
+Subsequent starts without rebuilding can run `pnpm container:up:prod`, or `bash scripts/apple-container.sh prod build` to rebuild images without restarting containers. You can override the builder memory allocation with `CONTAINER_BUILD_MEMORY` (default `4G`).
+
+Both `pull` and `prod` share the same container names, networks and volumes (`asobeast-pgdata` and `asobeast-redisdata`), so switching between published images and local builds preserves all data.
+
+## Services and network isolation
+
+The full stack creates two networks and mirrors the memory ceilings in `docker-compose.yml`. `asobeast-backend` is created with `--internal` so PostgreSQL and Redis have no outbound network route and no published host ports.
+
+| Service | Container name | Memory limit | Networks | Host ports |
+| --- | --- | --- | --- | --- |
+| PostgreSQL 18 | `asobeast-postgres` | `512M` | `asobeast-backend` | None |
+| Redis 8 | `asobeast-redis` | `320M` | `asobeast-backend` | None |
+| NestJS API | `asobeast-api` | `1024M` | `asobeast-frontend`, `asobeast-backend` | None |
+| Next.js web | `asobeast-web` | `384M` | `asobeast-frontend` | `ASOBEAST_PORT` (default `3001`) to `3000` |
+
+Optional environment files at `apps/api/.env` and `apps/web/.env` are loaded when present, and inline comments are stripped before passing values into the containers. Any setting pinned by the stack (`DATABASE_URL`, `REDIS_HOST`, `REDIS_PORT`, `API_INTERNAL_URL`, `WEB_PUBLIC_URL`, `AUTH_SECRET`) overrides older development values in those files.
+
+## Common operations
+
+```bash
+pnpm container:status
+bash scripts/apple-container.sh prod logs api -f
+pnpm container:down:prod
+bash scripts/apple-container.sh prod down --volumes
+```
+
+Take a logical PostgreSQL backup from the running container at any time:
+
+```bash
+container exec asobeast-postgres pg_dump --username asobeast --dbname asobeast --format=custom > asobeast.dump
+```
+
+<Note>
+  Unlike Docker Compose, Apple `container` does not implement automatic container restart policies (`unless-stopped`) at runtime. Re-run `pnpm container:up:pull` or `pnpm container:up:prod` after a Mac reboot or after restarting the `container` service.
+</Note>
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card title="Set up a development environment" icon="code" href="/install/local-development">
+    Run PostgreSQL and Redis in containers and the apps with pnpm dev.
+  </Card>
+
+  <Card title="Self-host with Docker Compose" icon="container" href="/install/docker-compose">
+    The Compose deployment path for Linux servers and Docker hosts.
+  </Card>
+
+  <Card title="Authentication and accounts" icon="lock" href="/security/authentication">
+    Owner bootstrap, sessions and registration controls.
+  </Card>
+
+  <Card title="Back up PostgreSQL" icon="database-backup" href="/operations/backups">
+    Schedule encrypted backups and verify restores.
+  </Card>
+</CardGroup>
