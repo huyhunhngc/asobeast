@@ -18,6 +18,71 @@ describe('summarizeActionEvidence', () => {
     ).toBe('position 12, 6/7 days in 11 to 20, covered only in keywordField');
   });
 
+  it('names the field the action chose for the keyword', () => {
+    const placement = { words: 'vpn', needs: 3, free: 40, room: true };
+
+    expect(
+      summarizeActionEvidence({
+        rule: 'keyword.add_uncovered',
+        opportunity: 52,
+        traffic: 40,
+        difficulty: 30,
+        volume: 55,
+        relevance: 70,
+        latestPosition: null,
+        indexedFields: ['title', 'shortDescription', 'description'],
+        uncoveredFields: ['title', 'shortDescription', 'description'],
+        keywordFieldCharsFree: null,
+        scoreProvenance: null,
+        placements: [
+          { field: 'description', ...placement },
+          { field: 'shortDescription', ...placement },
+        ],
+      }),
+    ).toBe(
+      'opportunity 52, volume 55, uncovered in title, shortDescription, description, add to the full description',
+    );
+  });
+
+  it('says move when the push takes the words out of the keyword field', () => {
+    const push = {
+      rule: 'keyword.push_to_top10' as const,
+      latestPosition: 14,
+      bestPosition: 12,
+      daysInBand: 7,
+      windowDays: 7,
+      volume: 60,
+      relevance: 80,
+      opportunity: 44,
+      coveredFields: ['keywordField' as const],
+      strongFields: ['title' as const, 'subtitle' as const],
+    };
+    const placement = {
+      field: 'subtitle' as const,
+      words: 'habit tracker',
+      needs: 14,
+      free: 16,
+      room: true,
+    };
+
+    expect(
+      summarizeActionEvidence({
+        ...push,
+        placements: [
+          {
+            ...placement,
+            removes: { field: 'keywordField', words: 'habit,tracker' },
+          },
+        ],
+      }),
+    ).toBe(
+      'position 14, 7/7 days in 11 to 20, covered only in keywordField, move to the subtitle',
+    );
+    expect(summarizeActionEvidence({ ...push, placements: [placement] })).toBe(
+      'position 14, 7/7 days in 11 to 20, covered only in keywordField, add to the subtitle',
+    );
+  });
+
   it('summarizes a drop that followed no change of yours', () => {
     expect(
       summarizeActionEvidence({

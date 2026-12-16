@@ -15,10 +15,23 @@ export const HOME_EVENTS = {
   localization: null,
 } satisfies Prisma.ChangeEventWhereInput;
 
+export const MARKET_EVENTS = {
+  localization: null,
+} satisfies Prisma.ChangeEventWhereInput;
+
 export const EVERY_LISTING = {} satisfies Prisma.AppSnapshotWhereInput;
+
+export const OTHER_MARKET_LISTINGS = {
+  country: { not: null },
+  localization: null,
+} satisfies Prisma.AppSnapshotWhereInput;
 
 export const NEWEST_FIRST = {
   capturedAt: 'desc',
+} satisfies Prisma.AppSnapshotOrderByWithRelationInput;
+
+export const OLDEST_FIRST = {
+  capturedAt: 'asc',
 } satisfies Prisma.AppSnapshotOrderByWithRelationInput;
 
 export const LATEST_HOME_LISTING = {

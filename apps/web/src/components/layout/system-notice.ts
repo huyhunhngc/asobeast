@@ -3,7 +3,8 @@ import type {
   WorkspaceDeletionStatus,
   WorkspaceRunStatus,
 } from "@asobeast/shared";
-import { formatDateTime, storeLabel } from "@/lib/format";
+import { storeLabel } from "@/lib/format";
+import { momentPart, type Phrase } from "@/lib/moment-phrase";
 import { runDelayNotice } from "./run-delay-notice";
 
 export const WORKSPACE_DELETION_HREF = "/settings#workspace";
@@ -16,7 +17,7 @@ export type SystemNoticeVariant = "destructive" | "warning";
 export interface SystemNotice {
   variant: SystemNoticeVariant;
   title: string;
-  detail: string;
+  detail: Phrase;
   href: string | null;
   linkLabel: string | null;
 }
@@ -42,7 +43,7 @@ export function systemNotice(input: {
     ? {
         variant: "warning",
         title: delay.title,
-        detail: delay.detail,
+        detail: [delay.detail],
         href: null,
         linkLabel: null,
       }
@@ -53,7 +54,11 @@ function deletionNotice(dueAt: string): SystemNotice {
   return {
     variant: "destructive",
     title: "This workspace is scheduled for deletion",
-    detail: `Every app, keyword and history in it is erased on or after ${formatDateTime(dueAt)}. The owner can cancel it until then.`,
+    detail: [
+      "Every app, keyword and history in it is erased on or after ",
+      momentPart(dueAt),
+      ". The owner can cancel it until then.",
+    ],
     href: WORKSPACE_DELETION_HREF,
     linkLabel: "Cancel deletion",
   };
@@ -64,7 +69,9 @@ function breakageNotice(names: string[]): SystemNotice {
   return {
     variant: "destructive",
     title: `${stores} parsing looks broken`,
-    detail: `This is on us, not your setup. Your stored data is untouched and collection resumes on its own once we ship a fix. Until then, collection is paused for ${stores}.`,
+    detail: [
+      `This is on us, not your setup. Your stored data is untouched and collection resumes on its own once we ship a fix. Until then, collection is paused for ${stores}.`,
+    ],
     href: SCRAPER_BREAKAGE_URL,
     linkLabel: "What happens next",
   };

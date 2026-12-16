@@ -5,6 +5,7 @@ import { AppStoreProvider } from './app-store.provider';
 import {
   SIMILAR_PAGE_HTML,
   SIMILAR_SHELF_ADAM_IDS,
+  SIMILAR_SHELF_LOCKUPS,
 } from './app-store-similar.fixture';
 import { StoreRequestError } from './errors';
 import { storeDeadline, withinStoreDeadline } from './store-deadline';
@@ -70,6 +71,10 @@ const SERVER_DATA_EXTRACT = {
   editorsChoice: null,
   accessibilityStatement: null,
 };
+
+const MALFORMED_SHELF_PAGE_HTML = `<h1>App</h1><script type="application/json" id="serialized-server-data">${JSON.stringify(
+  { data: [{ data: { shelfMapping: { similarItems: 'closed' } } }] },
+)}</script>`;
 
 describe('AppStoreProvider', () => {
   it('maps app fields and stringifies numeric ids', async () => {
@@ -225,6 +230,157 @@ describe('AppStoreProvider', () => {
     expect(result.subtitleUnavailable).toBe(false);
     expect(result.raw).not.toHaveProperty('pageExtract');
     expect(result.pageExtractUnavailable).toBe(true);
+  });
+
+  it('carries the similar shelf of the page it already read', async () => {
+    const app = jest.fn().mockResolvedValue({
+      id: 284882215,
+      title: 'Spotify',
+      description: 'desc',
+    });
+    const page = jest.fn().mockResolvedValue(SIMILAR_PAGE_HTML);
+    const provider = new AppStoreProvider(makeLib({ app, page }));
+
+    const result = await provider.getApp('284882215', 'us');
+
+    expect(result.similarShelf).toEqual({
+      items: SIMILAR_SHELF_LOCKUPS.map((lockup) => ({
+        storeAppId: lockup.adamId,
+      })),
+    });
+    expect(result.similarShelf?.items[0]).toMatchObject({
+      storeAppId: '912390687',
+    });
+    expect(page).toHaveBeenCalledTimes(1);
+  });
+
+  it('leaves the similar shelf undefined when the page stays throttled', async () => {
+    jest.useFakeTimers();
+    const app = jest.fn().mockResolvedValue({
+      id: 6473753684,
+      title: 'Claude',
+      description: 'desc',
+    });
+    const page = jest
+      .fn()
+      .mockRejectedValue(new Error('Request failed with status 429'));
+    const provider = new AppStoreProvider(makeLib({ app, page }));
+
+    const promise = provider.getApp('6473753684', 'pl');
+    await jest.runAllTimersAsync();
+    const result = await promise;
+
+    expect(result.similarShelf).toBeUndefined();
+    expect(result.subtitleUnavailable).toBe(true);
+    expect(result.pageUnavailable).toBe(true);
+    expect(page).toHaveBeenCalledTimes(3);
+    jest.useRealTimers();
+  });
+
+  it('logs the shelf warning and leaves it undefined when the embedded data cannot be parsed', async () => {
+    const warn = jest
+      .spyOn(Logger.prototype, 'warn')
+      .mockImplementation(() => {});
+    const app = jest.fn().mockResolvedValue({
+      id: 1,
+      title: 'App',
+      description: 'desc',
+    });
+    const page = jest
+      .fn()
+      .mockResolvedValue(
+        '<h1>App</h1><script type="application/json" id="serialized-server-data">{"data":[</script>',
+      );
+    const provider = new AppStoreProvider(makeLib({ app, page }));
+
+    try {
+      const result = await provider.getApp('1', 'us');
+
+      expect(result.similarShelf).toBeUndefined();
+      expect(result.pageExtractUnavailable).toBe(true);
+      expect(result.subtitleUnavailable).toBe(false);
+      expect(warn).toHaveBeenCalledWith(
+        'similar shelf unavailable for 1: serialized server data is not valid JSON',
+      );
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it('logs the shelf warning and leaves it undefined when the shelf carries no item array', async () => {
+    const warn = jest
+      .spyOn(Logger.prototype, 'warn')
+      .mockImplementation(() => {});
+    const app = jest.fn().mockResolvedValue({
+      id: 1,
+      title: 'App',
+      description: 'desc',
+    });
+    const page = jest.fn().mockResolvedValue(MALFORMED_SHELF_PAGE_HTML);
+    const provider = new AppStoreProvider(makeLib({ app, page }));
+
+    try {
+      const result = await provider.getApp('1', 'us');
+
+      expect(result.similarShelf).toBeUndefined();
+      expect(result.pageExtractUnavailable).toBe(false);
+      expect(warn).toHaveBeenCalledWith(
+        'similar shelf unavailable for 1: similar shelf carries no item array',
+      );
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it('logs the shelf warning and leaves it undefined when the page carries no shelf key', async () => {
+    const warn = jest
+      .spyOn(Logger.prototype, 'warn')
+      .mockImplementation(() => {});
+    const app = jest.fn().mockResolvedValue({
+      id: 1,
+      title: 'App',
+      description: 'desc',
+    });
+    const page = jest
+      .fn()
+      .mockResolvedValue(
+        `<h1>App</h1><script type="application/json" id="serialized-server-data">${JSON.stringify(
+          { data: [{ data: { shelfMapping: {} } }] },
+        )}</script>`,
+      );
+    const provider = new AppStoreProvider(makeLib({ app, page }));
+
+    try {
+      const result = await provider.getApp('1', 'us');
+
+      expect(result.similarShelf).toBeUndefined();
+      expect(result.pageExtractUnavailable).toBe(false);
+      expect(warn).toHaveBeenCalledWith(
+        'similar shelf unavailable for 1: page carries no similar shelf',
+      );
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it('answers a defined empty shelf when the similar shelf holds an empty item array', async () => {
+    const app = jest.fn().mockResolvedValue({
+      id: 1,
+      title: 'App',
+      description: 'desc',
+    });
+    const page = jest.fn().mockResolvedValue(
+      `<h1>App</h1><script type="application/json" id="serialized-server-data">${JSON.stringify(
+        {
+          data: [{ data: { shelfMapping: { similarItems: { items: [] } } } }],
+        },
+      )}</script>`,
+    );
+    const provider = new AppStoreProvider(makeLib({ app, page }));
+
+    const result = await provider.getApp('1', 'us');
+
+    expect(result.similarShelf).toEqual({ items: [] });
   });
 
   it('extracts the server data of a page that renders no listing', async () => {
@@ -609,7 +765,7 @@ describe('AppStoreProvider', () => {
 
     const items = await provider.search('puzzle', 'us', 5);
 
-    expect(items[0]).not.toHaveProperty('summary');
+    expect(items[0]).not.toHaveProperty('listingText');
   });
 
   it('preserves suggest priority untouched', async () => {
@@ -654,7 +810,7 @@ describe('AppStoreProvider', () => {
       storeAppId: '912390687',
       title: 'TREBEL Music - Download Songs',
       developer: 'M&M Media, Inc.',
-      summary: 'Offline Music & AI Playlists',
+      listingText: 'Offline Music & AI Playlists',
       iconUrl:
         'https://is1-ssl.mzstatic.com/image/thumb/PurpleSource211/v4/45/8f/b0/458fb0c1-ee2e-4a36-1cc2-f6fe8b86735b/Placeholder.mill/300x300bb.jpg',
       ratingAvg: 4.7,
@@ -736,6 +892,14 @@ describe('AppStoreProvider', () => {
     } finally {
       jest.useRealTimers();
     }
+  });
+
+  it('answers no similar apps for a malformed shelf', async () => {
+    const page = jest.fn().mockResolvedValue(MALFORMED_SHELF_PAGE_HTML);
+    const provider = new AppStoreProvider(makeLib({ page }));
+
+    await expect(provider.similar('1', 'us')).resolves.toEqual([]);
+    expect(page).toHaveBeenCalledTimes(1);
   });
 
   it('wraps a failed similar page fetch in StoreRequestError', async () => {
@@ -1099,6 +1263,96 @@ describe('AppStoreProvider localized listings', () => {
         ([options]: [{ language?: string }]) => options.language,
       ),
     ).toEqual(['nb', 'zh-Hans']);
+  });
+
+  it('reads no subtitle from a page that answers in another localization', async () => {
+    const app = jest.fn().mockResolvedValue({
+      id: 1,
+      title: 'Photo Diary',
+      description: 'A photo a day',
+    });
+    const page = jest
+      .fn()
+      .mockResolvedValue(
+        '<html lang="en-AU"><body><h1>Photo Diary</h1><p class="subtitle">Daily Journal &amp; Memories</p></body></html>',
+      );
+    const provider = new AppStoreProvider(makeLib({ app, page }));
+
+    const result = await provider.getApp('1', 'au', 'en-GB');
+
+    expect(page).toHaveBeenCalledWith({
+      id: 1,
+      country: 'au',
+      language: 'en-GB',
+    });
+    expect(result.title).toBe('Photo Diary');
+    expect(result.subtitle).toBeUndefined();
+    expect(result.subtitleUnavailable).toBe(false);
+    expect(result.subtitleForeign).toBe(true);
+  });
+
+  it('asks the page for traditional chinese in the form it answers in', async () => {
+    const app = jest.fn().mockResolvedValue(listing);
+    const page = jest
+      .fn()
+      .mockResolvedValue(
+        '<html lang="zh-Hant-TW"><body><h1>照片日記</h1><p class="subtitle">每天一張照片的日記</p></body></html>',
+      );
+    const provider = new AppStoreProvider(makeLib({ app, page }));
+
+    const result = await provider.getApp('1', 'us', 'zh-Hant');
+
+    expect(page).toHaveBeenCalledWith({
+      id: 1,
+      country: 'us',
+      language: 'zh-Hant-TW',
+    });
+    expect(result.subtitle).toBe('每天一張照片的日記');
+  });
+
+  it('reads no traditional chinese subtitle from a page that answers in simplified chinese', async () => {
+    const app = jest.fn().mockResolvedValue(listing);
+    const page = jest
+      .fn()
+      .mockResolvedValue(
+        '<html lang="zh-Hans-CN"><body><h1>照片日记</h1><p class="subtitle">每天一张照片的日记</p></body></html>',
+      );
+    const provider = new AppStoreProvider(makeLib({ app, page }));
+
+    const result = await provider.getApp('1', 'us', 'zh-Hant');
+
+    expect(result.subtitle).toBeUndefined();
+    expect(result.subtitleUnavailable).toBe(false);
+    expect(result.subtitleForeign).toBe(true);
+  });
+
+  it('reads the subtitle of a page that answers in a regional form of the localization', async () => {
+    const app = jest.fn().mockResolvedValue(listing);
+    const page = jest
+      .fn()
+      .mockResolvedValue(
+        '<html lang="fr-FR"><body><h1>Journal photo</h1><p class="subtitle">Une photo par jour</p></body></html>',
+      );
+    const provider = new AppStoreProvider(makeLib({ app, page }));
+
+    const result = await provider.getApp('1', 'us', 'fr');
+
+    expect(result.subtitle).toBe('Une photo par jour');
+  });
+
+  it('reads the subtitle of the default listing in whatever language the storefront answers in', async () => {
+    const app = jest.fn().mockResolvedValue(listing);
+    const page = jest
+      .fn()
+      .mockResolvedValue(
+        '<html lang="en-AU"><body><h1>Photo Diary</h1><p class="subtitle">Daily Journal &amp; Memories</p></body></html>',
+      );
+    const provider = new AppStoreProvider(makeLib({ app, page }));
+
+    const result = await provider.getApp('1', 'au');
+
+    expect(result.subtitle).toBe('Daily Journal & Memories');
+    expect(result.subtitleForeign).toBeUndefined();
   });
 
   it('reads no subtitle when a localized page renders the localized primary category', async () => {

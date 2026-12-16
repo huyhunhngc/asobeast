@@ -36,7 +36,7 @@ import {
   apiErrorMessage,
 } from "@/lib/api";
 import { armFocusHandoff, useFocusClaim } from "@/lib/focus-handoff";
-import { formatDateTime, pluralize } from "@/lib/format";
+import { pluralize } from "@/lib/format";
 import {
   invalidateWorkspaceDeletion,
   workspaceDeletionOptions,
@@ -49,6 +49,8 @@ import {
 import { useSingleFlight } from "@/lib/single-flight";
 import { PanelBody, SettingsPanel } from "./SettingsPanel";
 import { PanelSkeleton } from "./skeletons";
+import { PhraseText } from "@/components/layout/LocalTime";
+import { momentPart, type Phrase } from "@/lib/moment-phrase";
 
 const DELETION_FOCUS_KEY = "workspace-deletion";
 
@@ -170,16 +172,21 @@ function CancelDeletionButton() {
   );
 }
 
+function scheduledSentence(deletion: WorkspaceDeletionStatus): Phrase {
+  const who = deletion.requestedBy ?? "The owner";
+  return [
+    `${who} scheduled this workspace for deletion`,
+    ...(deletion.requestedAt ? [" on ", momentPart(deletion.requestedAt)] : []),
+    ". It is erased on or after ",
+    deletion.dueAt ? momentPart(deletion.dueAt) : "the due date",
+    ".",
+  ];
+}
+
 function ScheduledStatus({ deletion }: { deletion: WorkspaceDeletionStatus }) {
   return (
     <p className="text-body">
-      {deletion.requestedBy ?? "The owner"} scheduled this workspace for
-      deletion
-      {deletion.requestedAt
-        ? ` on ${formatDateTime(deletion.requestedAt)}`
-        : ""}
-      . It is erased on or after{" "}
-      {deletion.dueAt ? formatDateTime(deletion.dueAt) : "the due date"}.
+      <PhraseText phrase={scheduledSentence(deletion)} />
     </p>
   );
 }

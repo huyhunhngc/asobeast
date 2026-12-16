@@ -3,7 +3,8 @@ import {
   type AppRunStage,
   type AppRunStatus,
 } from "@asobeast/shared";
-import { formatDateTime, formatNumber } from "@/lib/format";
+import { formatNumber } from "@/lib/format";
+import { momentPart, type Phrase } from "@/lib/moment-phrase";
 
 export const RUN_PROGRESS_POLL_MS = 10_000;
 
@@ -60,11 +61,11 @@ export function pillText(status: AppRunStatus): string | null {
 export function pillLabel(status: AppRunStatus): string {
   switch (status.state) {
     case "complete":
-      return "Today's run complete";
+      return "Daily run complete";
     case "delayed":
-      return `Today's run delayed: ${doneCount(status)} checks done`;
+      return `Daily run delayed: ${doneCount(status)} checks done`;
     default:
-      return `Today's run: ${doneCount(status)} checks done`;
+      return `Daily run: ${doneCount(status)} checks done`;
   }
 }
 
@@ -99,5 +100,8 @@ export function runAdvanced(
   );
 }
 
-export const startedSentence = (status: AppRunStatus): string =>
-  `Started ${formatDateTime(status.startedAt)}.`;
+export const startedSentence = (status: AppRunStatus): Phrase => [
+  "Started ",
+  momentPart(status.startedAt),
+  ".",
+];

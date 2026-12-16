@@ -72,7 +72,12 @@ describe.each([
   "market_keyword_fields",
   "market_suggestions",
   "app_run_status",
+  "daily_runs",
   "keyword_breakdown",
+  "shelf_presence",
+  "competitors_since_yesterday",
+  "compare_rankings",
+  "funnel_spikes",
 ])("%s", (name) => {
   const tool = catalogTool(name);
 

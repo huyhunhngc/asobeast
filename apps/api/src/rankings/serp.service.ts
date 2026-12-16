@@ -1,5 +1,4 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
-import { Store } from '@prisma/client';
 import {
   SerpEntryItem,
   SerpExitItem,
@@ -13,7 +12,12 @@ import {
 import { PrismaService } from '../prisma/prisma.service';
 import { SerpMoversQueryDto } from './dto/serp-movers-query.dto';
 import { SerpQueryDto } from './dto/serp-query.dto';
-import { followedSubtitles } from './followed-subtitles';
+import { followedSecondLines } from './followed-second-lines';
+import {
+  keptShortDescriptions,
+  SecondLines,
+  withKeptShortDescriptions,
+} from './play-short-descriptions';
 import {
   appsByStoreAppId,
   DAY_MS,
@@ -36,6 +40,11 @@ type SerpRole = Pick<SerpEntryItem, 'appId' | 'isCompetitor'>;
 const MOVERS_LIMIT = 50;
 const SERP_DATE_LIMIT = 365;
 
+const seenOnOf = (
+  day: string | undefined,
+): Pick<SerpEntryItem, 'shortDescriptionSeenOn'> =>
+  day === undefined ? {} : { shortDescriptionSeenOn: day };
+
 const roleIn =
   (known: Map<string, FollowedApp>) =>
   (storeAppId: string): SerpRole => {
@@ -53,6 +62,15 @@ interface SerpEntrant {
   storeAppId: string;
   title: string;
 }
+
+const newestEntrants = (entrants: readonly SerpEntrant[]): SerpEntrant[] =>
+  [...entrants]
+    .sort((a, b) =>
+      a.date === b.date
+        ? a.position - b.position
+        : b.date.localeCompare(a.date),
+    )
+    .slice(0, MOVERS_LIMIT);
 
 @Injectable()
 export class SerpService {
@@ -87,9 +105,14 @@ export class SerpService {
       ...new Set([...rows, ...exits].map((row) => row.storeAppId)),
     ]);
     const roleOf = roleIn(preferredRecords(records, keyword.country));
-    const subtitles = await this.subtitlesOf(keyword, rows, records, shown);
+    const { lines, seenOn } = await this.secondLinesOf(
+      keyword,
+      rows,
+      records,
+      shown,
+    );
     const judgeTitle = titleJudge(keyword.text);
-    const judgeListing = listingJudge(keyword.store, keyword.text, subtitles);
+    const judgeListing = listingJudge(keyword.store, keyword.text, lines);
 
     return {
       keywordId,
@@ -106,6 +129,7 @@ export class SerpService {
         iconUrl: entry.iconUrl,
         ...judgeTitle(entry.title),
         ...judgeListing(entry),
+        ...seenOnOf(seenOn.get(entry.storeAppId)),
         previous: entry.previous,
         delta: entry.delta,
         movement: entry.movement,
@@ -135,21 +159,24 @@ export class SerpService {
     return { rows, comparedTo, earlier };
   }
 
-  private async subtitlesOf(
+  private async secondLinesOf(
     keyword: AuthorizedKeyword,
     rows: { storeAppId: string }[],
     records: readonly FollowedRecord[],
     shown: string,
-  ): Promise<Map<string, string | null>> {
-    if (keyword.store !== Store.APP_STORE)
-      return new Map<string, string | null>();
+  ): Promise<SecondLines> {
     const shownIds = new Set(rows.map((row) => row.storeAppId));
-    return followedSubtitles(
-      this.prisma,
-      records.filter((record) => shownIds.has(record.storeAppId)),
-      keyword.country,
-      shown,
-    );
+    const [captured, kept] = await Promise.all([
+      followedSecondLines(
+        this.prisma,
+        keyword.store,
+        records.filter((record) => shownIds.has(record.storeAppId)),
+        keyword.country,
+        shown,
+      ),
+      keptShortDescriptions(this.prisma, keyword, [...shownIds], shown),
+    ]);
+    return withKeptShortDescriptions(captured, kept);
   }
 
   private async capturedDates(keywordId: string): Promise<string[]> {
@@ -186,7 +213,6 @@ export class SerpService {
         iconUrl: true,
         ratingAvg: true,
         ratingCount: true,
-        shortDescription: true,
       },
     });
   }
@@ -218,9 +244,8 @@ export class SerpService {
       return { windowDays: query.days, items: [] };
     }
 
-    const movers = await this.entrantsInWindow(
-      [...textByKeyword.keys()],
-      query.days,
+    const movers = newestEntrants(
+      await this.entrantsInWindow([...textByKeyword.keys()], query.days),
     );
 
     const byStoreAppId = await appsByStoreAppId(
@@ -230,26 +255,19 @@ export class SerpService {
       movers.map((mover) => mover.storeAppId),
     );
 
-    const items = movers
-      .map((mover) => {
-        const known = byStoreAppId.get(mover.storeAppId);
-        return {
-          date: mover.date,
-          keywordId: mover.keywordId,
-          text: textByKeyword.get(mover.keywordId) ?? '',
-          position: mover.position,
-          storeAppId: mover.storeAppId,
-          title: mover.title,
-          appId: known?.id ?? null,
-          isCompetitor: known?.isCompetitor ?? false,
-        };
-      })
-      .sort((a, b) =>
-        a.date === b.date
-          ? a.position - b.position
-          : b.date.localeCompare(a.date),
-      )
-      .slice(0, MOVERS_LIMIT);
+    const items = movers.map((mover) => {
+      const known = byStoreAppId.get(mover.storeAppId);
+      return {
+        date: mover.date,
+        keywordId: mover.keywordId,
+        text: textByKeyword.get(mover.keywordId) ?? '',
+        position: mover.position,
+        storeAppId: mover.storeAppId,
+        title: mover.title,
+        appId: known?.id ?? null,
+        isCompetitor: known?.isCompetitor ?? false,
+      };
+    });
 
     return { windowDays: query.days, items };
   }

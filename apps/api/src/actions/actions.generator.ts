@@ -1,54 +1,72 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import {
-  ActionPriority,
-  ActionRule,
-  DailyBudget,
-  isActionRule,
-} from '@asobeast/shared';
+import { DailyBudget, isActionRule } from '@asobeast/shared';
 import { Env } from '../config/env';
 import { PrismaService } from '../prisma/prisma.service';
 import { ActionContext, ActionContextLoader } from './action-context';
 import { ActionEventInput, ActionEventRecorder } from './action-events';
 import { lockActions } from './action-locks';
-import { actionFingerprint } from './action-fingerprint';
-import { scoreImpact } from './action-impact';
 import { ExistingAction } from './action-lifecycle';
-import { ACTION_DETECTORS, DetectedAction } from './action-rule';
 import {
-  ActionWrite,
+  clearMissedWrite,
   ExistingRow,
+  wakeWrite,
   lifecycleWrite,
-  missedWrite,
   MissedWrite,
+  missedWrite,
   PlannedWrite,
   ScoredDetection,
 } from './action-writes';
+import { firedLifecycle } from './action-damping';
+import {
+  cappedSteps,
+  detectionStep,
+  heldSteps,
+  OpenedAction,
+  openedActionsOf,
+  PlannedStep,
+  stepsByApp,
+} from './action-steps';
+
+export type { OpenedAction } from './action-steps';
 import { priorityOf } from './actions.mapper';
+import {
+  dedupeByFingerprint,
+  EvaluatedRules,
+  runDetectors,
+  wasEvaluated,
+  scoreDetection,
+} from './detections';
+import {
+  eventFactsOf,
+  keepsEventFacts,
+  NO_EVENT_FACTS,
+  readsStoredEvidence,
+  StoredStatus,
+} from './action-event-facts';
+import { cannotConfirm } from './action-scope';
+import { reportedLintProblems, waitsUnjudged } from './lint-moves';
+import { lintFieldOf, lintProblemOf } from './rules/metadata-fix-lint';
+import { waitKeyOf } from './rules/placement-advice';
 
-export interface OpenedAction {
-  id: string;
-  workspaceId: string;
-  fingerprint: string;
-  appId: string;
-  keywordId: string | null;
-  rule: ActionRule;
-  priority: ActionPriority;
-  impact: number;
-  firstSeenAt: Date;
-  reopened: boolean;
+interface AppliedSteps {
+  applied: PlannedStep[];
+  opened: OpenedAction[];
+  failures: unknown[];
+  apps: number;
 }
 
-interface SurfacedDetection {
-  detection: ScoredDetection;
-  reopened: boolean;
-}
+const NOTHING_APPLIED: AppliedSteps = {
+  applied: [],
+  opened: [],
+  failures: [],
+  apps: 0,
+};
 
-interface PlannedStep {
-  actionId: string | null;
-  write: ActionWrite;
-  counter: PlannedWrite['counter'] | MissedWrite['counter'];
-  surfaced: SurfacedDetection | null;
+function throwWhenNothingSaved(phases: readonly AppliedSteps[]): void {
+  const failures = phases.flatMap((phase) => phase.failures);
+  const apps = phases.reduce((sum, phase) => sum + phase.apps, 0);
+  if (failures.length > 0 && failures.length === apps) throw failures[0];
 }
 
 export interface ActionGenerationResult {
@@ -77,6 +95,28 @@ const EMPTY_RESULT = (durationMs: number): ActionGenerationResult => ({
 
 export const emptyActionRun = (): ActionGenerationResult => EMPTY_RESULT(0);
 
+const unjudged = (
+  context: ActionContext,
+  row: ExistingRow,
+  now: Date,
+  reported: ReadonlySet<string>,
+): boolean =>
+  waitsUnjudged(context, row, now, reported) ||
+  (row.status === 'DONE' && cannotConfirm(context, row, now));
+
+function judgedMiss(
+  workspaceId: string,
+  row: ExistingRow,
+  now: Date,
+  evaluated: EvaluatedRules,
+): PlannedWrite | MissedWrite | null {
+  const rule = row.rule;
+  if (!isActionRule(rule) || !wasEvaluated(evaluated, rule, row.appId)) {
+    return null;
+  }
+  return missedWrite(workspaceId, row, now);
+}
+
 @Injectable()
 export class ActionsGenerator {
   private readonly logger = new Logger(ActionsGenerator.name);
@@ -93,19 +133,37 @@ export class ActionsGenerator {
     now = new Date(),
   ): Promise<ActionGenerationResult> {
     const started = Date.now();
+    const wake = await this.wakeExpiredSnoozes(now);
     const context = await this.loader.load(budget, now);
 
-    const { detections, evaluated } = this.runDetectors(context, now);
-    const scored = detections.map((detection) => this.score(detection));
-    const existing = await this.loadExisting(context.workspaceId);
+    const { detections, evaluated } = runDetectors(
+      context,
+      now,
+      (rule, error, appId) =>
+        this.logger.error(
+          `actions rule ${rule} failed for app ${appId}`,
+          error,
+        ),
+    );
+    const { kept: scored, dropped } = dedupeByFingerprint(
+      detections.map(scoreDetection),
+    );
+    if (dropped > 0) {
+      this.logger.warn(
+        `actions run dropped ${dropped} duplicate detection${dropped === 1 ? '' : 's'}`,
+      );
+    }
+    const existing = await this.loadExisting();
 
-    const result = await this.reconcile(
+    const { result, saved } = await this.reconcile(
       context,
       scored,
       existing,
       evaluated,
       now,
     );
+    throwWhenNothingSaved([wake, saved]);
+    result.touched += wake.applied.length;
     result.durationMs = Date.now() - started;
 
     this.logger.log(
@@ -123,51 +181,41 @@ export class ActionsGenerator {
     return result;
   }
 
-  private runDetectors(
-    context: ActionContext,
-    now: Date,
-  ): { detections: DetectedAction[]; evaluated: Set<ActionRule> } {
-    const detections: DetectedAction[] = [];
-    const evaluated = new Set<ActionRule>();
-
-    for (const detector of ACTION_DETECTORS) {
-      try {
-        detections.push(...detector.detect(context, now));
-        evaluated.add(detector.rule);
-      } catch (error) {
-        this.logger.error(`actions rule ${detector.rule} failed`, error);
-      }
-    }
-    return { detections, evaluated };
-  }
-
-  private score(detection: DetectedAction): ScoredDetection {
-    const { impact, priority } = scoreImpact(detection.rule, detection.terms);
-    return {
-      ...detection,
-      impact,
-      priority,
-      fingerprint: actionFingerprint({
-        rule: detection.rule,
-        appId: detection.appId,
-        store: detection.store,
-        country: detection.country,
-        keywordId: detection.keywordId,
-        discriminator: detection.discriminator,
-      }),
-    };
-  }
-
-  private async loadExisting(
-    workspaceId: string,
-  ): Promise<Map<string, ExistingRow>> {
+  private async wakeExpiredSnoozes(now: Date): Promise<AppliedSteps> {
     const rows = await this.prisma.actionItem.findMany({
-      where: { workspaceId },
+      where: { status: 'SNOOZED', snoozedUntil: { lte: now } },
+      select: {
+        id: true,
+        workspaceId: true,
+        appId: true,
+        priority: true,
+        impact: true,
+        snoozedUntil: true,
+      },
+    });
+    const steps = rows.flatMap(({ snoozedUntil, ...row }) =>
+      snoozedUntil
+        ? [
+            {
+              ...wakeWrite({ ...row, snoozedUntil }, now),
+              appId: row.appId,
+              actionId: row.id,
+              surfaced: null,
+            },
+          ]
+        : [],
+    );
+    return this.applyEachApp(steps);
+  }
+
+  private async loadExisting(): Promise<Map<string, ExistingRow>> {
+    const rows = await this.prisma.actionItem.findMany({
       select: {
         id: true,
         fingerprint: true,
         rule: true,
         appId: true,
+        country: true,
         status: true,
         priority: true,
         impact: true,
@@ -176,8 +224,12 @@ export class ActionsGenerator {
         verifiedAt: true,
         snoozedUntil: true,
         reopenCount: true,
+        resolvedAt: true,
+        missedSince: true,
+        keywordId: true,
       },
     });
+    const evidence = await this.loadStoredEvidence(rows);
     return new Map(
       rows.map((row) => [
         row.fingerprint,
@@ -186,6 +238,7 @@ export class ActionsGenerator {
           fingerprint: row.fingerprint,
           rule: row.rule,
           appId: row.appId,
+          country: row.country,
           priority: priorityOf(row.priority),
           impact: row.impact,
           status: row.status as ExistingAction['status'],
@@ -194,14 +247,36 @@ export class ActionsGenerator {
           verifiedAt: row.verifiedAt,
           snoozedUntil: row.snoozedUntil,
           reopenCount: row.reopenCount,
+          resolvedAt: row.resolvedAt,
+          missedSince: row.missedSince,
+          keywordId: row.keywordId,
+          waitKey: waitKeyOf(evidence.get(row.fingerprint)),
+          lintProblem: lintProblemOf(evidence.get(row.fingerprint)),
+          lintField: lintFieldOf(evidence.get(row.fingerprint)),
+          facts: keepsEventFacts(row)
+            ? eventFactsOf(evidence.get(row.fingerprint))
+            : NO_EVENT_FACTS,
         },
       ]),
     );
   }
 
+  private async loadStoredEvidence(
+    stored: readonly StoredStatus[],
+  ): Promise<Map<string, unknown>> {
+    const ids = stored.filter(readsStoredEvidence).map((row) => row.id);
+    if (ids.length === 0) return new Map();
+    const rows = await this.prisma.actionItem.findMany({
+      where: { id: { in: ids } },
+      select: { fingerprint: true, evidence: true },
+    });
+    return new Map(rows.map((row) => [row.fingerprint, row.evidence]));
+  }
+
   private capNewDetections(
     scored: ScoredDetection[],
     existing: Map<string, ExistingRow>,
+    now: Date,
   ): { kept: ScoredDetection[]; suppressedByCap: number } {
     const cap = this.config.get('ACTIONS_MAX_OPEN_PER_APP', { infer: true });
     const openedPerApp = new Map<string, number>();
@@ -215,7 +290,8 @@ export class ActionsGenerator {
     );
 
     for (const detection of ordered) {
-      if (existing.has(detection.fingerprint)) {
+      const row = existing.get(detection.fingerprint);
+      if (row && firedLifecycle(row, now).kind !== 'reopen') {
         kept.push(detection);
         continue;
       }
@@ -234,52 +310,79 @@ export class ActionsGenerator {
     context: ActionContext,
     scored: ScoredDetection[],
     existing: Map<string, ExistingRow>,
-    evaluated: Set<ActionRule>,
+    evaluated: EvaluatedRules,
     now: Date,
-  ): Promise<ActionGenerationResult> {
+  ): Promise<{ result: ActionGenerationResult; saved: AppliedSteps }> {
     const result = EMPTY_RESULT(0);
     if (scored.length === 0 && existing.size === 0) {
-      return result;
+      return { result, saved: NOTHING_APPLIED };
     }
 
     const live = scored.filter((detection) => !detection.withheld);
-    const { kept, suppressedByCap } = this.capNewDetections(live, existing);
+    const { kept, suppressedByCap } = this.capNewDetections(
+      live,
+      existing,
+      now,
+    );
     result.suppressedByCap = suppressedByCap;
 
-    const detected = new Set(
-      [...kept, ...scored.filter((detection) => detection.withheld)].map(
-        (detection) => detection.fingerprint,
-      ),
-    );
+    const detected = new Set(scored.map((detection) => detection.fingerprint));
     const steps: PlannedStep[] = [];
 
     for (const detection of kept) {
       const row = existing.get(detection.fingerprint) ?? null;
       const planned = lifecycleWrite(context.workspaceId, row, detection, now);
-      if (planned) steps.push(detectionStep(planned, row, detection));
+      if (planned) {
+        steps.push(detectionStep(context.workspaceId, planned, row, detection));
+      }
     }
+
+    steps.push(...heldSteps(scored, existing, now));
+    steps.push(...cappedSteps(live, kept, existing, now));
 
     const loaded = new Set(context.apps.map((app) => app.id));
+    const reported = reportedLintProblems(kept);
     for (const row of existing.values()) {
       if (detected.has(row.fingerprint) || !loaded.has(row.appId)) continue;
-      const rule = row.rule;
-      if (!isActionRule(rule) || !evaluated.has(rule)) continue;
-      const planned = missedWrite(context.workspaceId, row, now);
+      const planned = unjudged(context, row, now, reported)
+        ? clearMissedWrite(row)
+        : judgedMiss(context.workspaceId, row, now, evaluated);
       if (!planned) continue;
-      steps.push({ ...planned, actionId: row.id, surfaced: null });
+      steps.push({
+        ...planned,
+        appId: row.appId,
+        actionId: row.id,
+        surfaced: null,
+      });
     }
 
-    const applied = await this.applySteps(steps);
-    for (const step of applied) result[step.counter] += 1;
-    result.openedActions = await this.resolveOpened(
-      context.workspaceId,
-      applied.flatMap((step) => (step.surfaced ? [step.surfaced] : [])),
-    );
-    return result;
+    const saved = await this.applyEachApp(steps);
+    for (const step of saved.applied) result[step.counter] += 1;
+    result.openedActions = saved.opened;
+    return { result, saved };
   }
 
-  private async applySteps(steps: PlannedStep[]): Promise<PlannedStep[]> {
-    if (steps.length === 0) return [];
+  private async applyEachApp(steps: PlannedStep[]): Promise<AppliedSteps> {
+    const groups = stepsByApp(steps);
+    const applied: PlannedStep[] = [];
+    const opened: OpenedAction[] = [];
+    const failures: unknown[] = [];
+    for (const [appId, appSteps] of groups) {
+      try {
+        const saved = await this.applyAppSteps(appSteps);
+        applied.push(...saved.applied);
+        opened.push(...saved.opened);
+      } catch (error) {
+        failures.push(error);
+        this.logger.error(`actions run could not save app ${appId}`, error);
+      }
+    }
+    return { applied, opened, failures, apps: groups.size };
+  }
+
+  private applyAppSteps(
+    steps: PlannedStep[],
+  ): Promise<Pick<AppliedSteps, 'applied' | 'opened'>> {
     return this.prisma.withTransaction(async (tx) => {
       await lockActions(
         tx,
@@ -291,61 +394,9 @@ export class ActionsGenerator {
         if (await step.write(tx, events)) applied.push(step);
       }
       await this.recorder.record(tx, events);
-      return applied;
+      return { applied, opened: await openedActionsOf(tx, applied) };
     });
   }
-
-  private async resolveOpened(
-    workspaceId: string,
-    opened: SurfacedDetection[],
-  ): Promise<OpenedAction[]> {
-    if (opened.length === 0) return [];
-    const rows = await this.prisma.actionItem.findMany({
-      where: {
-        workspaceId,
-        fingerprint: {
-          in: opened.map(({ detection }) => detection.fingerprint),
-        },
-      },
-      select: { id: true, fingerprint: true, firstSeenAt: true },
-    });
-    const byFingerprint = new Map(rows.map((row) => [row.fingerprint, row]));
-
-    return opened.flatMap(({ detection, reopened }) => {
-      const row = byFingerprint.get(detection.fingerprint);
-      if (!row) return [];
-      return [
-        {
-          id: row.id,
-          workspaceId,
-          fingerprint: detection.fingerprint,
-          appId: detection.appId,
-          keywordId: detection.keywordId,
-          rule: detection.rule,
-          priority: detection.priority,
-          impact: detection.impact,
-          firstSeenAt: row.firstSeenAt,
-          reopened,
-        },
-      ];
-    });
-  }
-}
-
-function detectionStep(
-  planned: PlannedWrite,
-  row: ExistingRow | null,
-  detection: ScoredDetection,
-): PlannedStep {
-  const surfaced =
-    planned.counter === 'opened' || planned.counter === 'reopened';
-  return {
-    ...planned,
-    actionId: row?.id ?? null,
-    surfaced: surfaced
-      ? { detection, reopened: planned.counter === 'reopened' }
-      : null,
-  };
 }
 
 export function mergeActionRuns(

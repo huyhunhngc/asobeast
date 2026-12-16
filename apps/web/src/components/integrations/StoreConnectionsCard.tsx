@@ -13,6 +13,7 @@ import {
   type StoreConnectionItem,
 } from "@asobeast/shared";
 import { useAuth } from "@/components/auth/use-auth";
+import { PhraseText } from "@/components/layout/LocalTime";
 import {
   AlertDialog,
   AlertDialogContent,
@@ -35,7 +36,7 @@ import {
   verifyStore,
   apiErrorMessage,
 } from "@/lib/api";
-import { formatDate } from "@/lib/format";
+import { useViewerZone } from "@/lib/use-viewer-zone";
 import { armFocusHandoff, useFocusGroupClaim } from "@/lib/focus-handoff";
 import {
   invalidateStoreConnectionMutation,
@@ -50,6 +51,7 @@ import {
   type StoreConsoleCopy,
   needsAdminKey,
   replyAccessLine,
+  verifiedLine,
 } from "@/lib/store-connection-copy";
 import { ConnectAppStoreDialog } from "./ConnectAppStoreDialog";
 import { connectionMark } from "./connection-summary";
@@ -191,6 +193,7 @@ function ConnectionDetails({
   item: StoreConnectionItem;
   actions: ReactNode;
 }) {
+  const zone = useViewerZone();
   const status = connectionStatusLine(item);
   const replies = replyAccessLine(item);
   const warned = status.tone === "warning";
@@ -200,11 +203,13 @@ function ConnectionDetails({
       <PanelBody className="gap-4">
         <FactList
           facts={[
-            ...STORE_CONSOLES[item.store].facts(item).map(([term, value]) => ({
-              term,
-              value,
-              identifier: term !== CONNECTED_TERM,
-            })),
+            ...STORE_CONSOLES[item.store]
+              .facts(item, zone)
+              .map(([term, value]) => ({
+                term,
+                value,
+                identifier: term !== CONNECTED_TERM,
+              })),
             {
               term: "Review replies",
               value: (
@@ -229,7 +234,7 @@ function ConnectionDetails({
               : "text-caption text-muted-foreground"
           }
         >
-          {status.text}
+          <PhraseText phrase={status.text} />
         </p>
         {actions}
       </PanelBody>
@@ -249,13 +254,11 @@ function ConnectionFooter({
   item: StoreConnectionItem;
   guide: ReactNode;
 }) {
+  const zone = useViewerZone();
+  const verified = verifiedLine(item, zone);
   return (
     <>
-      {item.verifiedAt ? (
-        <p className="min-w-0 flex-1 basis-64">
-          {`Verified ${formatDate(item.verifiedAt)}`}
-        </p>
-      ) : null}
+      {verified ? <p className="min-w-0 flex-1 basis-64">{verified}</p> : null}
       <span className="ml-auto">{guide}</span>
     </>
   );

@@ -34,6 +34,27 @@ describe('ratingDroppedPayload', () => {
       actionId: 'act_1',
     });
   });
+
+  it('keeps the release and the markets the drop carries', () => {
+    const markets = [{ country: 'de', from: 4.6, to: 4.3, ratingCount: 300 }];
+    expect(
+      ratingDroppedPayload(
+        { id: 'app_1', name: 'My App', country: 'us' },
+        {
+          ...drop,
+          release: { version: '2.4', releasedOn: '2026-10-30' },
+          markets,
+        },
+        null,
+        new Date('2026-11-03T03:10:00.000Z'),
+      ),
+    ).toEqual(
+      expect.objectContaining({
+        release: { version: '2.4', releasedOn: '2026-10-30' },
+        markets,
+      }),
+    );
+  });
 });
 
 describe('availability payloads', () => {

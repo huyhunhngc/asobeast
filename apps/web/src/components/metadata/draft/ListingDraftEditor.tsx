@@ -37,6 +37,7 @@ import {
   type DraftKeywordField,
 } from "./use-draft-keyword-field";
 import { useCoveragePreview, useTargetedRequest } from "./use-coverage-preview";
+import { useDraftAddition } from "./use-draft-addition";
 import { useListingDraft } from "./use-listing-draft";
 
 const DRAFT_RAIL =
@@ -84,8 +85,9 @@ export function ListingDraftEditor({
     [store, market, localization, country, defaultLocalization],
   );
   const live = useMemo(() => liveDraftValues(audit), [audit]);
-  const draft = useListingDraft(id, scopeKey(scope), live);
   const field = useDraftKeywordField(id, scope);
+  useDraftAddition(id, scope, live, field);
+  const draft = useListingDraft(id, scopeKey(scope), live);
   const values = useMemo(
     () =>
       field.managed
@@ -101,7 +103,8 @@ export function ListingDraftEditor({
     id,
     useTargetedRequest(id, scope, request),
   );
-  const answer = preview.requested ? preview.query.data : undefined;
+  const answer =
+    preview.requested && !preview.overflow ? preview.query.data : undefined;
   const current = !preview.settling && !preview.query.isPlaceholderData;
   const wasted = current ? (answer?.wastedWords ?? []) : [];
   const revealDescription = useDraftFieldReveal("description");
@@ -121,11 +124,14 @@ export function ListingDraftEditor({
 
   const revert = (name: ListingDraftField) => {
     const before = valueOf(name);
+    const revertedField = () =>
+      document.querySelector<HTMLElement>(draftFieldSelector(name));
     draft.setField(name, liveOf(name));
-    document.querySelector<HTMLElement>(draftFieldSelector(name))?.focus();
+    revertedField()?.focus();
     undoToast(
       `${METADATA_FIELD_LABELS[name]} reverted to the live listing`,
       () => draft.setField(name, before),
+      { focus: revertedField },
     );
   };
 

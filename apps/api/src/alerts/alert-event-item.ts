@@ -1,9 +1,12 @@
 import { Prisma } from '@prisma/client';
 import {
   isAlertFeedEvent,
+  isFunnelSpikePayload,
   type AlertEventItem,
   type GranularAlertPayload,
 } from '@asobeast/shared';
+import type { Translate } from '../i18n/translator';
+import { actionMarketOf } from './action-lines';
 import { sentenceOf } from './report/report-sentences';
 
 export interface FeedRow {
@@ -30,11 +33,15 @@ export interface HomeInput {
 export const REMOVED_APP: unique symbol = Symbol('removed app');
 
 export function eventMarket(payload: GranularAlertPayload): string | null {
+  if (payload.event === 'action.opened') return actionMarketOf(payload);
   if ('chart' in payload) return payload.chart.country;
   if ('keyword' in payload && payload.keyword && 'country' in payload.keyword) {
     return payload.keyword.country;
   }
   if (payload.event === 'app.unlisted_market') return payload.market;
+  if (isFunnelSpikePayload(payload) && payload.markets.length === 1) {
+    return payload.markets[0].country;
+  }
   if ('country' in payload && typeof payload.country === 'string') {
     return payload.country;
   }
@@ -54,6 +61,7 @@ function buildItem(
   row: FeedRow,
   payload: GranularAlertPayload,
   primaryAppId: string | null,
+  translate?: Translate<'alerts'>,
 ): AlertEventItem | null {
   if (!isAlertFeedEvent(payload.event)) return null;
   const app = 'app' in payload ? payload.app : null;
@@ -61,7 +69,7 @@ function buildItem(
     id: row.id,
     event: payload.event,
     occurredAt: row.createdAt.toISOString(),
-    sentence: sentenceOf(payload, false).text,
+    sentence: sentenceOf(payload, false, translate).text,
     appId: row.appId ?? app?.id ?? null,
     appName: app?.name ?? null,
     iconUrl: app?.iconUrl ?? null,
@@ -75,11 +83,12 @@ function buildItem(
 export function toAlertEventItem(
   row: FeedRow,
   primaryAppId: string | null,
+  translate?: Translate<'alerts'>,
 ): AlertEventItem | null {
   const payload = feedPayload(row);
   if (!payload) return null;
   try {
-    return buildItem(row, payload, primaryAppId);
+    return buildItem(row, payload, primaryAppId, translate);
   } catch {
     return null;
   }

@@ -1,11 +1,14 @@
 import type {
   AppSummary,
+  FunnelSpikeReport,
+  PeerComparison,
   PortfolioHistory,
   PortfolioHistoryDays,
   PortfolioHistoryScope,
   PortfolioInsights,
   PortfolioSummary,
   RankDistributionHistory,
+  RankingsComparison,
   StoreFunnelReport,
   VisibilityComparison,
   VisibilityHistory,
@@ -70,6 +73,34 @@ export function getRankDistributionHistory(
   );
 }
 
+export function getPeerComparison(
+  appId: string,
+  { from, to }: RangeParams,
+  country: string,
+): Promise<PeerComparison> {
+  const params = new URLSearchParams();
+  if (from) params.set("from", from);
+  if (to) params.set("to", to);
+  params.set("country", country);
+  return apiFetch<PeerComparison>(
+    withQuery(`/apps/${appId}/peer-comparison`, params),
+  );
+}
+
+export function getRankingsComparison(
+  appId: string,
+  { from, to }: RangeParams,
+  country?: string,
+): Promise<RankingsComparison> {
+  const params = new URLSearchParams();
+  if (from) params.set("from", from);
+  if (to) params.set("to", to);
+  if (country) params.set("country", country);
+  return apiFetch<RankingsComparison>(
+    withQuery(`/apps/${appId}/rankings/compare`, params),
+  );
+}
+
 export function getFunnel(
   appId: string,
   days: number,
@@ -79,5 +110,17 @@ export function getFunnel(
   if (country) params.set("country", country);
   return apiFetch<StoreFunnelReport>(
     withQuery(`/apps/${appId}/funnel`, params),
+  );
+}
+
+export function getFunnelSpikes(
+  appId: string,
+  days: number,
+  country?: string,
+): Promise<FunnelSpikeReport> {
+  const params = new URLSearchParams({ days: String(days) });
+  if (country) params.set("country", country);
+  return apiFetch<FunnelSpikeReport>(
+    withQuery(`/apps/${appId}/funnel/spikes`, params),
   );
 }

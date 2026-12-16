@@ -11,7 +11,6 @@ import {
 } from "@/components/ai/ai-allowance";
 import { Button } from "@/components/ui/button";
 import { explainAction } from "@/lib/api";
-import { formatDateTime } from "@/lib/format";
 import {
   actionAiStatusOptions,
   invalidateActionMutation,
@@ -19,6 +18,7 @@ import {
 } from "@/lib/queries";
 import { ACTION_AI_DISCLAIMER } from "./action-copy";
 import { useSingleFlight } from "@/lib/single-flight";
+import { LocalTime } from "@/components/layout/LocalTime";
 
 function ExplanationNote({
   explanation,
@@ -33,9 +33,13 @@ function ExplanationNote({
     <div className="rounded-md bg-muted/50 p-3">
       <p className="text-dense">{explanation}</p>
       <p className="mt-2 text-caption text-muted-foreground">
-        {ACTION_AI_DISCLAIMER}
-        {model ? ` ${model}` : ""}
-        {generatedAt ? ` · ${formatDateTime(generatedAt)}` : ""}
+        <span>{`${ACTION_AI_DISCLAIMER}${model ? ` ${model}` : ""}`}</span>
+        {generatedAt ? (
+          <>
+            <span> · </span>
+            <LocalTime value={generatedAt} />
+          </>
+        ) : null}
       </p>
     </div>
   );

@@ -2,13 +2,13 @@ import Link from "next/link";
 import type { PortfolioApp, PortfolioAppInsight } from "@asobeast/shared";
 import { RankBandBar } from "@/components/charts/RankBandBar";
 import { AppIcon } from "@/components/AppIcon";
+import { LocalTime } from "@/components/layout/LocalTime";
 import { Badge } from "@/components/ui/badge";
 import { Separated } from "@/components/ui/separated";
 import { Card } from "@/components/ui/card";
 import { TrendChip } from "@/components/ui/delta-chip";
 import {
   formatCountry,
-  formatDate,
   formatNumber,
   pluralize,
   storeLabel,
@@ -25,7 +25,10 @@ export function AppStats({ app }: { app: PortfolioApp }) {
     <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-caption text-muted-foreground">
       <span>{pluralize(app.trackedKeywords, "keyword")}</span>
       <span>{pluralize(app.competitors, "competitor")}</span>
-      <span>Updated {formatDate(app.lastCapturedAt)}</span>
+      <span>
+        <span>Updated </span>
+        <LocalTime value={app.lastCapturedAt} form="date" />
+      </span>
     </div>
   );
 }
@@ -90,7 +93,7 @@ export function PortfolioAppCard({
       />
 
       <div className="absolute top-2 right-2 z-20">
-        <DeleteAppMenu id={app.id} name={name} />
+        <DeleteAppMenu id={app.id} name={name} folderId={app.folderId} />
       </div>
 
       <div className="flex flex-1 flex-col gap-3">
@@ -157,7 +160,7 @@ export function PortfolioGroupMember({
       />
 
       <div className="absolute top-2 right-0 z-20">
-        <DeleteAppMenu id={app.id} name={name} />
+        <DeleteAppMenu id={app.id} name={name} folderId={app.folderId} />
       </div>
 
       <div className="flex items-center gap-3 pr-6">

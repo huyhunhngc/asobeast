@@ -1,8 +1,10 @@
+import { MetadataField, PlacementBlock } from '@asobeast/shared';
 import {
   appStoreContext,
   keyword,
   playContext,
 } from '../audit-context.fixture';
+import type { KeywordPlacement } from '../../metadata/keyword-placements';
 import { countPhrase } from '../audit-scoring';
 import {
   descriptionChecks,
@@ -16,6 +18,20 @@ const priority = [
   keyword('geo quiz', 'primary', 80),
   keyword('map game', 'secondary', 60),
 ];
+
+const placed = (
+  field: MetadataField,
+  words: string,
+  blockedBy: PlacementBlock[] = [],
+): KeywordPlacement => ({
+  field,
+  words,
+  needs: words.length,
+  free: 60,
+  room: true,
+  after: null,
+  blockedBy,
+});
 
 const checkOf = (
   checks: ReturnType<typeof shortDescriptionChecks>,
@@ -56,15 +72,92 @@ describe('shortDescriptionChecks', () => {
     );
   });
 
+  describe('when a keyword cannot go into the short description', () => {
+    const vpn = [
+      keyword('free vpn', 'primary', 80),
+      keyword('secure vpn', 'secondary', 60),
+    ];
+    const blocked = new Map([
+      ['free vpn', [placed('shortDescription', 'free vpn', ['policy-term'])]],
+      ['secure vpn', [placed('shortDescription', 'secure vpn')]],
+    ]);
+
+    it('short description advice skips a keyword the short description cannot take', () => {
+      const checks = shortDescriptionChecks(
+        playContext({
+          summary: 'Browse privately',
+          keywords: vpn,
+          placements: blocked,
+        }),
+      );
+
+      expect(checkOf(checks, 'short-description-keyword')?.advice?.title).toBe(
+        'Add “secure vpn” to your short description',
+      );
+    });
+
+    it('short description advice is null when no priority keyword fits', () => {
+      const checks = shortDescriptionChecks(
+        playContext({
+          summary: 'Browse privately',
+          keywords: vpn,
+          placements: new Map([
+            ...blocked,
+            [
+              'secure vpn',
+              [placed('shortDescription', 'secure vpn', ['policy-term'])],
+            ],
+          ]),
+        }),
+      );
+
+      expect(checkOf(checks, 'short-description-keyword')).toMatchObject({
+        score: 0,
+        advice: null,
+      });
+    });
+
+    it('scores do not change', () => {
+      const score = (placements?: Map<string, KeywordPlacement[]>) =>
+        checkOf(
+          shortDescriptionChecks(
+            playContext({
+              summary: 'A secure vpn for every network',
+              keywords: vpn,
+              ...(placements ? { placements } : {}),
+            }),
+          ),
+          'short-description-keyword',
+        )?.score;
+
+      expect(score(blocked)).toBe(score());
+    });
+  });
+
   it('fails a short description with a call to action', () => {
     const checks = shortDescriptionChecks(
       playContext({
-        summary: 'Download now, the best geo quiz',
+        summary: 'Download now, the #1 geo quiz',
         keywords: priority,
       }),
     );
 
     expect(checkOf(checks, 'short-description-policy')?.status).toBe('fail');
+  });
+
+  it('passes the policy check for a term that makes no claim', () => {
+    const checks = shortDescriptionChecks(
+      playContext({
+        summary: 'Find homes for sale and rent near you',
+        keywords: priority,
+      }),
+    );
+
+    expect(checkOf(checks, 'short-description-policy')).toMatchObject({
+      score: 10,
+      detail: 'No claims or calls to action found.',
+      advice: null,
+    });
   });
 
   it('scores a short description that covers two priority keywords', () => {
@@ -362,6 +455,49 @@ describe('titleChecks', () => {
       'Remove \u201cbest\u201d from your title',
     );
   });
+
+  it('reads no claim in a Google Play title that is the name of the app', () => {
+    const policyOf = (ownNames?: string[]) =>
+      titleChecks(
+        playContext({
+          title: 'Free Fire',
+          keywords: titleKeywords,
+          ...(ownNames ? { ownNames } : {}),
+        }),
+      ).find((item) => item.id === 'title-policy');
+
+    const named = policyOf(['Garena', 'com', 'dts', 'freefireth']);
+    expect(named?.status).toBe('pass');
+    expect(named?.advice).toBeNull();
+    const unnamed = policyOf();
+    expect(unnamed?.status).toBe('warn');
+    expect(unnamed?.advice?.title).toBe(
+      'Remove \u201cfree\u201d from your title',
+    );
+  });
+
+  it('weighs a Google Play title term that makes no claim lighter than a claim', () => {
+    const policyOf = (title: string) =>
+      titleChecks(playContext({ title, keywords: titleKeywords })).find(
+        (item) => item.id === 'title-policy',
+      );
+    const sale = policyOf('Zillow: Homes for Sale & Rent');
+    const claim = policyOf('Best Geo Quiz Game');
+
+    expect(sale?.detail).toBe('1 policy or formatting issues found.');
+    expect(sale?.score).toBeGreaterThan(claim?.score ?? 10);
+  });
+
+  it('asks to check a Google Play title term that makes no claim', () => {
+    const check = titleChecks(
+      playContext({ title: 'New Homes for Sale', keywords: titleKeywords }),
+    ).find((item) => item.id === 'title-policy');
+
+    expect(check?.advice).toEqual({
+      title: 'Check \u201cnew\u201d in your title',
+      fix: '"new" may read as a claim on Google Play; keep it out of a sentence that sells.',
+    });
+  });
 });
 
 describe('subtitleChecks', () => {
@@ -391,6 +527,112 @@ describe('subtitleChecks', () => {
     expect(
       checks.find((item) => item.id === 'subtitle-length')?.advice?.title,
     ).toBe('Add a subtitle');
+  });
+
+  it('subtitle advice names only the missing words', () => {
+    const checks = subtitleChecks(
+      appStoreContext({
+        title: 'Photo Lab',
+        subtitle: 'Filters and collages',
+        keywords: [keyword('photo editor', 'primary', 80)],
+        placements: new Map([
+          [
+            'photo editor',
+            [placed('subtitle', 'editor'), placed('keywordField', 'editor')],
+          ],
+        ]),
+      }),
+    );
+
+    expect(
+      checks.find((item) => item.id === 'subtitle-keyword')?.advice?.title,
+    ).toBe('Add \u201ceditor\u201d to your subtitle');
+  });
+
+  it('subtitle advice says which words to take out of the keyword field', () => {
+    const checks = subtitleChecks(
+      appStoreContext({
+        title: 'Notably',
+        subtitle: 'Write and plan',
+        keywords: [keyword('habit tracker', 'primary', 80)],
+        placements: new Map([
+          [
+            'habit tracker',
+            [
+              {
+                ...placed('subtitle', 'habit tracker'),
+                removes: { field: 'keywordField', words: 'habit,tracker' },
+              },
+            ],
+          ],
+        ]),
+      }),
+    );
+
+    const advice = checks.find(
+      (item) => item.id === 'subtitle-keyword',
+    )?.advice;
+    expect(advice?.title).toBe(
+      'Add \u201chabit tracker\u201d to your subtitle',
+    );
+    expect(advice?.fix).toMatch(
+      /Take \u201chabit\u201d and \u201ctracker\u201d out of your keyword field so it does not repeat the subtitle\.$/,
+    );
+  });
+
+  it('subtitle advice skips a keyword the subtitle cannot take', () => {
+    const checks = subtitleChecks(
+      appStoreContext({
+        title: 'Photo Lab',
+        subtitle: 'Filters and collages',
+        keywords: [
+          keyword('free photo editor', 'primary', 90),
+          keyword('collage maker', 'secondary', 60),
+        ],
+        placements: new Map([
+          [
+            'free photo editor',
+            [placed('subtitle', 'free editor', ['contains-generic-word'])],
+          ],
+          ['collage maker', [placed('subtitle', 'collage maker')]],
+        ]),
+      }),
+    );
+
+    expect(
+      checks.find((item) => item.id === 'subtitle-keyword')?.advice?.title,
+    ).toBe('Add \u201ccollage maker\u201d to your subtitle');
+  });
+
+  it('subtitle advice skips a keyword the subtitle has no room for', () => {
+    const checks = subtitleChecks(
+      appStoreContext({
+        title: 'Photo Lab',
+        subtitle: 'Retouch and share your art',
+        keywords: [
+          keyword('film look', 'primary', 90),
+          keyword('fx', 'secondary', 60),
+        ],
+        placements: new Map([
+          [
+            'film look',
+            [
+              {
+                ...placed('subtitle', 'film look'),
+                needs: 10,
+                free: 4,
+                room: false,
+              },
+            ],
+          ],
+          ['fx', [{ ...placed('subtitle', 'fx'), needs: 3, free: 4 }]],
+        ]),
+      }),
+    );
+
+    expect(
+      checks.find((item) => item.id === 'subtitle-keyword')?.advice?.title,
+    ).toBe('Add \u201cfx\u201d to your subtitle');
   });
 
   it('flags a subtitle word already indexed from the title', () => {
@@ -481,6 +723,16 @@ describe('keywordFieldChecks', () => {
       ?.advice?.fix;
     expect(fix).toContain('expense tracker');
     expect(fix).not.toContain('budget planner');
+  });
+
+  it('says Apple may ignore a short keyword', () => {
+    const checks = keywordFieldChecks(
+      appStoreContext({ keywordField: 'tv,go,ab,habit' }),
+    );
+
+    expect(
+      checks.find((item) => item.id === 'keyword-field-hygiene')?.advice?.fix,
+    ).toContain('Apple may ignore keywords of two characters or fewer.');
   });
 
   it('waits for a saved keyword field', () => {

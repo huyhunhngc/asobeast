@@ -1,7 +1,12 @@
 import { Store } from '../index';
 import { isStopword, normalizeText, tokenize } from '../text';
 import { countChars, KEYWORD_MIN_CHARS } from './limits';
+import { GENERIC_WORDS } from './free-words';
+import { isUnsegmented } from '../text-scripts';
 import { canBePlural } from './plurals';
+import { PLAY_POLICY_TERMS, policyClaims, PolicyField } from './policy-claims';
+
+export { PLAY_POLICY_TERMS };
 
 export type LintSeverity = 'error' | 'warn' | 'info';
 
@@ -18,10 +23,10 @@ export interface LintContext {
   brandTokens?: string[];
   competitorNames?: string[];
   trackedKeywords?: string[];
+  ownNames?: string[];
 }
 
 const UNDER_UTILIZED_RATIO = 0.7;
-const GENERIC_WORDS: ReadonlySet<string> = new Set(['app', 'apps', 'free']);
 const CATEGORY_WORD_TITLES = 2;
 const SPECIAL_CHARS = /[™®]/;
 const WEAK_HOOK = /^\s*welcome to\b/i;
@@ -29,27 +34,6 @@ const CTA_PATTERN =
   /\b(download|try|get started|sign up|start now|start today|start free|join|subscribe|install|upgrade|get the app)\b/i;
 const SOCIAL_PROOF_PATTERN =
   /(\b(million|users|downloads|awarded?|featured|rated|press|trusted|loved by|reviews?)\b|#1|number one|\d[\d,.]*\+)/i;
-const PLAY_CLAIM_TERMS = [
-  'best',
-  'top',
-  'free',
-  'new',
-  'discount',
-  'sale',
-  'number one',
-] as const;
-const PLAY_CALL_TO_ACTION_TERMS = [
-  'download now',
-  'install now',
-  'play now',
-  'update now',
-  'get it now',
-] as const;
-const PLAY_POLICY_TERMS = [
-  ...PLAY_CLAIM_TERMS,
-  ...PLAY_CALL_TO_ACTION_TERMS,
-] as const;
-const RANK_CLAIM = /#\s?1(?!\d)/;
 const EMOJI = /(?![©®™])\p{Extended_Pictographic}/u;
 
 const contentTokens = (text: string): string[] =>
@@ -109,34 +93,39 @@ const underUtilized = (text: string, limit: number): LintIssue[] => {
   ];
 };
 
+const HAS_DIGIT = /\p{N}/u;
+
+const isShortKeyword = (part: string): boolean =>
+  part.length > 0 &&
+  countChars(part) < KEYWORD_MIN_CHARS &&
+  !isUnsegmented(part) &&
+  !HAS_DIGIT.test(part);
+
 const shortKeywords = (field: string): LintIssue[] =>
   field
     .split(',')
     .map((part) => part.trim())
-    .filter((part) => part.length > 0 && countChars(part) < KEYWORD_MIN_CHARS)
+    .filter(isShortKeyword)
     .map((part) => ({
       rule: 'short-keyword',
       severity: 'warn' as const,
-      message: `"${part}" is shorter than ${KEYWORD_MIN_CHARS} characters; App Store Connect ignores it.`,
+      message: `"${part}" is shorter than ${KEYWORD_MIN_CHARS} characters; App Store Connect may ignore it.`,
       offendingText: part,
     }));
 
-const containsTerm = (text: string, term: string): boolean =>
-  ` ${normalizeText(text)} `.includes(` ${term} `);
-
 const policyTerms = (
   text: string,
-  terms: readonly string[] = PLAY_POLICY_TERMS,
-): LintIssue[] => {
-  const found = terms.filter((term) => containsTerm(text, term));
-  const rank = RANK_CLAIM.exec(text);
-  return [...found, ...(rank ? [rank[0]] : [])].map((term) => ({
+  field: PolicyField,
+  ownNames: readonly string[] = [],
+): LintIssue[] =>
+  policyClaims(text, field, ownNames).map(({ term, claim }) => ({
     rule: 'policy-term',
-    severity: 'error' as const,
-    message: `Google Play does not allow "${term}" here.`,
+    severity: claim ? 'error' : 'warn',
+    message: claim
+      ? `Google Play does not allow "${term}" here.`
+      : `"${term}" may read as a claim on Google Play; keep it out of a sentence that sells.`,
     offendingText: term,
   }));
-};
 
 const emoji = (text: string): LintIssue[] => {
   const found = EMOJI.exec(text);
@@ -194,17 +183,39 @@ const repeats = (
   return issues;
 };
 
+const coveredPhraseIndices = (
+  textTokens: readonly string[],
+  tracked: readonly string[],
+): ReadonlySet<number> => {
+  const covered = new Set<number>();
+  for (const keyword of tracked) {
+    const kwTokens = tokenize(keyword);
+    if (kwTokens.length < 2 || kwTokens.length > textTokens.length) {
+      continue;
+    }
+    for (let i = 0; i <= textTokens.length - kwTokens.length; i++) {
+      if (kwTokens.every((token, offset) => textTokens[i + offset] === token)) {
+        for (let offset = 0; offset < kwTokens.length; offset++) {
+          covered.add(i + offset);
+        }
+      }
+    }
+  }
+  return covered;
+};
+
 export function lintTitle(
   title: string,
   limit = 30,
   store: Store = 'APP_STORE',
+  context: LintContext = {},
 ): LintIssue[] {
   const issues: LintIssue[] = [
     ...overLimit(title, limit),
     ...underUtilized(title, limit),
     ...keywordStuffing(title),
     ...(store === 'GOOGLE_PLAY'
-      ? [...policyTerms(title), ...emoji(title)]
+      ? [...policyTerms(title, 'title', context.ownNames), ...emoji(title)]
       : []),
   ];
   const special = title.match(SPECIAL_CHARS);
@@ -242,21 +253,27 @@ export function lintShortDescription(
   context: LintContext = {},
   limit = 80,
 ): LintIssue[] {
+  const tracked = context.trackedKeywords ?? [];
+  const textTokens = tokenize(text);
+  const coveredIndices = coveredPhraseIndices(textTokens, tracked);
+  const uncoveredText = textTokens
+    .filter((_, index) => !coveredIndices.has(index))
+    .join(' ');
+
   const issues: LintIssue[] = [
     ...overLimit(text, limit),
     ...underUtilized(text, limit),
     ...repeats(
-      text,
+      uncoveredText,
       toSet(context.titleWords),
       'repeats-title-word',
       'title',
       'warn',
     ),
     ...keywordStuffing(text),
-    ...policyTerms(text),
+    ...policyTerms(text, 'shortDescription'),
   ];
 
-  const tracked = context.trackedKeywords ?? [];
   if (text.trim().length > 0 && tracked.length > 0) {
     const haystack = ` ${normalizeText(text)} `;
     const covers = tracked.some((keyword) => {

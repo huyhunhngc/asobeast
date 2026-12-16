@@ -46,7 +46,9 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { Tabs, TabsList, TabsOption } from "@/components/ui/tabs";
-import { formatDate, formatDateTime, formatDayMonth } from "@/lib/format";
+import { PhraseText } from "@/components/layout/LocalTime";
+import { formatDay, formatDayMonth } from "@/lib/format";
+import { momentPart, type Phrase } from "@/lib/moment-phrase";
 import { chartTableParsers, type ChartTableView } from "@/lib/search-params";
 import { numericProps } from "@/lib/table/column-visibility";
 import { ariaSort } from "@/lib/table/sorting";
@@ -64,15 +66,17 @@ const TABLE_VIEWS: ReadonlyArray<{ id: ChartTableView; label: string }> = [
   { id: "history", label: "History" },
 ];
 
-function footerLine(page: ChartPage & { capture: ChartCaptureSummary }) {
+function footerLine(
+  page: ChartPage & { capture: ChartCaptureSummary },
+): Phrase {
   const total = page.entries.length;
   return [
-    `${total} ${total === 1 ? "app" : "apps"}`,
-    `captured ${formatDateTime(page.capture.capturedAt)}`,
+    `${total} ${total === 1 ? "app" : "apps"} · captured `,
+    momentPart(page.capture.capturedAt),
     ...(page.comparison
-      ? [`compared with ${formatDayMonth(page.comparison.date)}`]
+      ? [` · compared with ${formatDayMonth(page.comparison.date)}`]
       : []),
-  ].join(" · ");
+  ];
 }
 
 function historyLine(page: ChartPage & { capture: ChartCaptureSummary }) {
@@ -253,7 +257,7 @@ export function ChartTable({
           <CardContent className={cn(PANEL_BLEED, "mt-0 border-t")}>
             <ChartRows
               table={table}
-              caption={`${chartTitle(page.chart)} on ${formatDate(page.capture.date)}`}
+              caption={`${chartTitle(page.chart)} on ${formatDay(page.capture.date)}`}
               isOwn={own}
               onClear={() => void setParams({ q: null })}
             />
@@ -262,7 +266,13 @@ export function ChartTable({
       )}
       {history && !historyReady(page.dates, page.capture.date) ? null : (
         <CardFooter>
-          <span>{history ? historyLine(page) : footerLine(page)}</span>
+          <span>
+            {history ? (
+              historyLine(page)
+            ) : (
+              <PhraseText phrase={footerLine(page)} />
+            )}
+          </span>
         </CardFooter>
       )}
     </Card>

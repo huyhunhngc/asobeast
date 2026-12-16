@@ -18,6 +18,10 @@ export const ALERT_EVENTS_COOKIE = "e2e_alert_events";
 
 export const ALERT_EVENTS_SLOW_MS = 1500;
 
+export const ALERT_EVENTS_ZONES = "zones";
+
+export const ALERT_EVENTS_UNREADABLE = "unreadable";
+
 export const ALERT_EVENT_PAGE_SIZE = QUERY_BOUNDS.alertEventsLimit.default;
 
 export const LONG_ALERT_KEYWORD =
@@ -412,6 +416,55 @@ const ONE_OF_EACH: Record<AlertFeedEvent, AlertEventItem> = {
       trackedKeywords: 12,
     },
   }),
+  "funnel.browse_spike": item({
+    id: "evt-browse-spike",
+    occurredAt: at(2, "05:00:00"),
+    sentence:
+      "Browse impressions of Focus Timer were 6 times their usual level in US on 30 Nov 2026",
+    primaryAppId: "app-1",
+    payload: {
+      event: "funnel.browse_spike",
+      occurredAt: at(2, "05:00:00"),
+      app: focusTimer,
+      date: at(5, "00:00:00").slice(0, 10),
+      total: { value: 1658, usual: 270 },
+      markets: [{ country: "us", value: 1400, usual: 200 }],
+      evidence: { kind: "story", title: "Focus apps" },
+    },
+  }),
+  "funnel.install_spike": item({
+    id: "evt-install-spike",
+    occurredAt: at(2, "04:00:00"),
+    sentence:
+      "Acquisitions of Tomato Clock were 3 times their usual level on 30 Nov 2026",
+    primaryAppId: "app-gp",
+    payload: {
+      event: "funnel.install_spike",
+      occurredAt: at(2, "04:00:00"),
+      app: tomatoClock,
+      date: at(5, "00:00:00").slice(0, 10),
+      total: { value: 60, usual: 20 },
+      markets: [],
+      evidence: null,
+    },
+  }),
+  "funnel.new_market": item({
+    id: "evt-new-market",
+    occurredAt: at(2, "03:00:00"),
+    sentence:
+      "Focus Timer was seen in BR for the first time in 90 days on 30 Nov 2026: 24 impressions",
+    primaryAppId: "app-1",
+    country: "br",
+    payload: {
+      event: "funnel.new_market",
+      occurredAt: at(2, "03:00:00"),
+      app: focusTimer,
+      date: at(5, "00:00:00").slice(0, 10),
+      total: null,
+      markets: [{ country: "br", value: 24, usual: 0 }],
+      evidence: null,
+    },
+  }),
 };
 
 const EDGE_ITEMS: AlertEventItem[] = [
@@ -505,7 +558,7 @@ function fillerItem(index: number): AlertEventItem {
   });
 }
 
-const FILLER_COUNT = 41;
+const FILLER_COUNT = 38;
 
 export const ALERT_EVENT_ITEMS: AlertEventItem[] = [
   ...Object.values(ONE_OF_EACH),
@@ -518,6 +571,41 @@ export const ALERT_EVENT_ITEMS: AlertEventItem[] = [
 );
 
 export const NEWEST_ALERT_EVENT = ALERT_EVENT_ITEMS[0];
+
+const zoneItem = (id: string, occurredAt: string, text: string) =>
+  item({
+    id,
+    occurredAt,
+    sentence: `Focus Timer climbed from #20 to #7 for "${text}" in US`,
+    primaryAppId: "app-1",
+    payload: {
+      event: "rank.improved",
+      occurredAt,
+      app: focusTimer,
+      keyword: keyword(`kw-${id}`, text),
+      from: 20,
+      to: 7,
+      fromDepth: RANK_DEPTH,
+      toDepth: RANK_DEPTH,
+      threshold: 5,
+    },
+  });
+
+export function zoneAlertEvents(now: number): AlertEventItem[] {
+  return [
+    zoneItem("evt-zone-now", new Date(now).toISOString(), "zone now"),
+    zoneItem("evt-zone-morning", "2026-07-04T10:00:00.000Z", "zone morning"),
+    zoneItem("evt-zone-evening", "2026-07-04T04:00:00.000Z", "zone evening"),
+  ];
+}
+
+export function unreadableAlertEvents(now: number): AlertEventItem[] {
+  return [
+    ...zoneAlertEvents(now),
+    zoneItem("evt-zone-empty", "", "zone unreadable"),
+    zoneItem("evt-zone-garbled", "not a time", "zone unreadable"),
+  ];
+}
 
 export const QUIET_ALERT_APP_ID = "app-2";
 

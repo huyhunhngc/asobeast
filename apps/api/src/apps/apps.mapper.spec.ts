@@ -6,6 +6,7 @@ import {
   setupStateOf,
   snapshotIcon,
   toAppDetail,
+  toAppFolder,
   toAppListItem,
   toCompetitorItem,
   toListingMarkets,
@@ -31,10 +32,16 @@ const PLAY: NormalizedApp = {
 };
 
 describe('toSnapshotData', () => {
-  it('marks the subtitle unread when the product page did not answer', () => {
+  it.each([
+    ['the product page did not answer', { subtitleUnavailable: true }],
+    [
+      'the product page answered in another localization',
+      { subtitleForeign: true },
+    ],
+  ])('marks the subtitle unread when %s', (_case, listing) => {
     expect(
-      toSnapshotData('app_1', { ...NORMALIZED, subtitleUnavailable: true }).raw,
-    ).toEqual({ icon: 'https://cdn.test/icon.png', subtitleUnread: true });
+      toSnapshotData('app_1', { ...NORMALIZED, ...listing }),
+    ).toMatchObject({ subtitleUnread: true, raw: NORMALIZED.raw });
   });
 
   it.each([
@@ -45,19 +52,9 @@ describe('toSnapshotData', () => {
       { subtitleUnavailable: true, subtitle: 'Daily routines' },
     ],
   ])('marks nothing when %s', (_case, listing) => {
-    expect(toSnapshotData('app_1', { ...NORMALIZED, ...listing }).raw).toEqual(
-      NORMALIZED.raw,
-    );
-  });
-
-  it('leaves a raw payload that is not an object as it is', () => {
     expect(
-      toSnapshotData('app_1', {
-        ...NORMALIZED,
-        raw: 'unparsed',
-        subtitleUnavailable: true,
-      }).raw,
-    ).toBe('unparsed');
+      toSnapshotData('app_1', { ...NORMALIZED, ...listing }),
+    ).toMatchObject({ subtitleUnread: false, raw: NORMALIZED.raw });
   });
 
   it('stores no market for the home listing', () => {
@@ -592,5 +589,60 @@ describe('the delisted time', () => {
     expect(toAppDetail(listed, null, [], null).delistedAt).toBeNull();
     expect(toCompetitorItem(listed, null).delistedAt).toBeNull();
     expect(toAppListItem(listed, null, 0, 0).delistedAt).toBeNull();
+  });
+});
+
+describe('toAppFolder', () => {
+  it('maps an app folder with its app count and formatted date', () => {
+    const folder = {
+      id: 'fld_1',
+      name: 'Utilities',
+      createdAt: new Date('2026-11-20T10:00:00.000Z'),
+      _count: { apps: 3 },
+    };
+
+    expect(toAppFolder(folder)).toEqual({
+      id: 'fld_1',
+      name: 'Utilities',
+      appCount: 3,
+      createdAt: '2026-11-20T10:00:00.000Z',
+    });
+  });
+
+  it('defaults app count to zero when count is omitted', () => {
+    const folder = {
+      id: 'fld_2',
+      name: 'Games',
+      createdAt: new Date('2026-11-20T10:00:00.000Z'),
+    };
+
+    expect(toAppFolder(folder).appCount).toBe(0);
+  });
+});
+
+describe('folderId mapping on app items', () => {
+  const appWithFolder: App = {
+    id: 'app_folder_1',
+    workspaceId: 'ws_1',
+    store: Store.APP_STORE,
+    storeAppId: '123456',
+    country: 'us',
+    defaultLocalization: null,
+    name: 'Folder App',
+    iconUrl: null,
+    delistedAt: null,
+    unlistedMarkets: [],
+    isCompetitor: false,
+    primaryAppId: null,
+    groupId: null,
+    folderId: 'fld_1',
+    replyGuidelines: null,
+    autoTrackRanked: false,
+    createdAt: new Date('2026-11-20T10:00:00.000Z'),
+  };
+
+  it('maps folderId on app list item and detail', () => {
+    expect(toAppListItem(appWithFolder, null, 0, 0).folderId).toBe('fld_1');
+    expect(toAppDetail(appWithFolder, null, [], null).folderId).toBe('fld_1');
   });
 });

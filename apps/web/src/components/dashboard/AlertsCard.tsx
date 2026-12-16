@@ -19,26 +19,32 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 import { alertRecentOptions } from "@/lib/queries";
+import { useViewerZone } from "@/lib/use-viewer-zone";
 import { cn } from "@/lib/utils";
 import {
   FEED_LINK,
   FEED_ROW,
   FeedDay,
-  feedDayLabel,
+  momentDayLabel,
 } from "@/components/layout/feed-row";
 import { FeedRowsSkeleton } from "./skeletons";
 import { PANEL_COUNT, PANEL_HEADER } from "@/components/layout/panel-classes";
-import { dayBefore } from "@/lib/utc-day";
 import { EmptyState } from "@/components/ui/empty-state";
+import { recentAlertsSince } from "./recent-alerts";
 
-const WINDOW_DAYS = 7;
-const DAYS_BEFORE_TODAY = WINDOW_DAYS - 1;
-
-function AlertLine({ item, today }: { item: AlertEventItem; today: string }) {
+function AlertLine({
+  item,
+  now,
+  zone,
+}: {
+  item: AlertEventItem;
+  now: number;
+  zone: string;
+}) {
   const href = alertEventHref(item);
   const body = (
     <>
-      <FeedDay>{feedDayLabel(item.occurredAt.slice(0, 10), today)}</FeedDay>
+      <FeedDay>{momentDayLabel(item.occurredAt, now, zone)}</FeedDay>
       <span className="flex min-w-0 items-center gap-2">
         <AppIcon src={item.iconUrl} size={16} />
         <span className="line-clamp-2 min-w-0">
@@ -60,10 +66,9 @@ function AlertLine({ item, today }: { item: AlertEventItem; today: string }) {
   );
 }
 
-function AlertList({ today }: { today: string }) {
-  const read = useQuery(
-    alertRecentOptions(dayBefore(today, DAYS_BEFORE_TODAY)),
-  );
+function AlertList({ now }: { now: number }) {
+  const zone = useViewerZone();
+  const read = useQuery(alertRecentOptions(recentAlertsSince(now, zone)));
 
   if (failedRead(read)) {
     return (
@@ -87,14 +92,14 @@ function AlertList({ today }: { today: string }) {
     <ul className="flex flex-col">
       {read.data.events.map((item) => (
         <li key={item.id}>
-          <AlertLine item={item} today={today} />
+          <AlertLine item={item} now={read.dataUpdatedAt} zone={zone} />
         </li>
       ))}
     </ul>
   );
 }
 
-export function AlertsCard({ today }: { today: string }) {
+export function AlertsCard({ now }: { now: number }) {
   return (
     <Card className="h-full">
       <CardHeader className={PANEL_HEADER}>
@@ -104,7 +109,7 @@ export function AlertsCard({ today }: { today: string }) {
         <CardAction className={PANEL_COUNT}>Last 7 days</CardAction>
       </CardHeader>
       <CardContent className="px-2">
-        <AlertList today={today} />
+        <AlertList now={now} />
       </CardContent>
     </Card>
   );

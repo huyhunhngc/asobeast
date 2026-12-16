@@ -2,10 +2,9 @@ import { BadRequestException, Injectable } from '@nestjs/common';
 import { Store } from '@prisma/client';
 import {
   assertStorefront,
-  countChars,
+  coveragePreviewOverflow,
   CoveragePreviewRequest,
   CoveragePreviewResult,
-  KEYWORD_FIELD_INPUT_LIMIT,
   tokenize,
   TrackedKeywordItem,
 } from '@asobeast/shared';
@@ -15,7 +14,7 @@ import { ensurePrimaryApp, KeywordApp } from '../keywords/keywords.support';
 import { homeLocalizationOf } from '../keywords/localization-markets';
 import { PrismaService } from '../prisma/prisma.service';
 import { competitorNames } from './competitor-names';
-import { DESCRIPTION_INPUT_LIMIT } from './dto/coverage-preview.dto';
+import { loadOwnNames } from './own-names';
 import { loadCoverageSources } from './coverage-sources';
 import {
   changeCounts,
@@ -35,27 +34,12 @@ import { keywordFieldOf, listingSurfaces } from './listing-surfaces';
 export const COMPETITOR_DRAFT_REFUSAL =
   'A competitor app has no draft; draft its primary app instead';
 
-type DraftTextField = Exclude<
-  keyof CoveragePreviewRequest,
-  'localization' | 'country'
->;
-
-const TEXT_LIMITS: readonly { field: DraftTextField; limit: number }[] = [
-  { field: 'title', limit: KEYWORD_FIELD_INPUT_LIMIT },
-  { field: 'subtitle', limit: KEYWORD_FIELD_INPUT_LIMIT },
-  { field: 'shortDescription', limit: KEYWORD_FIELD_INPUT_LIMIT },
-  { field: 'keywordField', limit: KEYWORD_FIELD_INPUT_LIMIT },
-  { field: 'description', limit: DESCRIPTION_INPUT_LIMIT },
-];
-
 function refuseOverlongText(request: CoveragePreviewRequest): void {
-  for (const { field, limit } of TEXT_LIMITS) {
-    const text = request[field];
-    if (text !== undefined && countChars(text) > limit) {
-      throw new BadRequestException(
-        `${field} must be at most ${limit} characters`,
-      );
-    }
+  const overflow = coveragePreviewOverflow(request);
+  if (overflow) {
+    throw new BadRequestException(
+      `${overflow.field} must be at most ${overflow.limit} characters`,
+    );
   }
 }
 
@@ -111,6 +95,7 @@ interface DraftInputs {
   markets: string[];
   tracked: TrackedKeywordItem[];
   competitors: string[];
+  ownNames: string[];
   sources: CoverageSources;
   targetSlots: string[] | null;
 }
@@ -133,6 +118,7 @@ export class CoveragePreviewService {
       markets,
       tracked,
       competitors,
+      ownNames,
       sources,
       targetSlots,
     } = await this.load(appId, request);
@@ -178,6 +164,7 @@ export class CoveragePreviewService {
           appName,
           competitorNames: competitors,
           trackedKeywords: trackedTexts,
+          ownNames,
         }),
       ),
       keywords,
@@ -207,7 +194,7 @@ export class CoveragePreviewService {
       app.store === Store.GOOGLE_PLAY
         ? playTarget(app, request, markets)
         : appStoreTarget(app, request);
-    const [tracked, competitors, named, { sources }, targetSlots] =
+    const [tracked, competitors, named, { sources }, targetSlots, ownNames] =
       await Promise.all([
         this.keywords.listTracked(appId, undefined, undefined, {
           brandFacts: app.store === Store.APP_STORE,
@@ -222,6 +209,7 @@ export class CoveragePreviewService {
           localization: null,
         }),
         this.targetSlots(appId, target),
+        loadOwnNames(this.prisma, app),
       ]);
     return {
       app,
@@ -230,6 +218,7 @@ export class CoveragePreviewService {
       markets,
       tracked,
       competitors,
+      ownNames,
       sources,
       targetSlots,
     };

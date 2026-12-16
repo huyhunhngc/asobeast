@@ -9,7 +9,8 @@ const evidenceOf = (id: string): ActionEvidence => {
   return evidence;
 };
 
-const brief = (id: string): string => briefText(actionBrief(evidenceOf(id)));
+const brief = (id: string): string =>
+  briefText(actionBrief(evidenceOf(id)), "UTC", "12h");
 
 describe("actionBrief", () => {
   it("says why an uncovered keyword is worth adding and where it fits", () => {
@@ -36,6 +37,35 @@ describe("actionBrief", () => {
     );
   });
 
+  it("says since when a lasting drop has been down", () => {
+    const seenAt = "2026-10-14T03:00:00.000Z";
+    const lasting = (id: string): string =>
+      briefText(
+        actionBrief(
+          Object.assign({}, evidenceOf(id), { since: "2026-10-06" }),
+          seenAt,
+        ),
+        "UTC",
+        "12h",
+      );
+
+    expect(lasting("act-slide")).toBe(
+      "Visibility fell from 40.0 to 32.5 · down since Oct 6, 2026 with no change of yours · 1 keyword fell",
+    );
+    expect(lasting("act-conversion")).toContain("down since Oct 6, 2026");
+    expect(lasting("act-decline")).toContain("down since Oct 6, 2026");
+    expect(
+      briefText(
+        actionBrief(
+          Object.assign({}, evidenceOf("act-slide"), { since: "2026-10-14" }),
+          seenAt,
+        ),
+        "UTC",
+        "12h",
+      ),
+    ).toBe(brief("act-slide"));
+  });
+
   it("quotes a competitor's new text and the keywords it took", () => {
     expect(brief("act-overtake")).toBe(
       'New title "Tomato Focus: Habit Tracker" · ahead of you on habit tracker and streak counter',
@@ -58,12 +88,70 @@ describe("actionBrief", () => {
     expect(first).toEqual(["Never ranked in ", { strong: "40" }, " checks"]);
   });
 
+  it("names how deep the checks looked", () => {
+    const evidence = evidenceOf("act-prune");
+    if (evidence.rule !== "keyword.prune") throw new Error(evidence.rule);
+    const unchanged = ["Never ranked in ", { strong: "40" }, " checks"];
+
+    expect(actionBrief({ ...evidence, checkedDepth: 30 })[0]).toEqual([
+      "Never ranked in the top ",
+      { strong: "30" },
+      " results the store listed, over ",
+      { strong: "40" },
+      " checks",
+    ]);
+    expect(actionBrief({ ...evidence, checkedDepth: 200 })[0]).toEqual(
+      unchanged,
+    );
+    expect(actionBrief({ ...evidence, checkedDepth: null })[0]).toEqual(
+      unchanged,
+    );
+    expect(
+      actionBrief({ ...evidence, rankedDays: 3, checkedDepth: 30 })[0],
+    ).toEqual(["Ranked on ", { strong: "3 of 40" }, " checks"]);
+  });
+
+  it.each([
+    ["America/Los_Angeles", "2026-07-11T03:00:00.000Z", "Jul 10, 2026"],
+    ["Pacific/Kiritimati", "2026-07-10T11:00:00.000Z", "Jul 11, 2026"],
+  ])("dates the last store update in %s", (zone, storeUpdatedAt, day) => {
+    const evidence = evidenceOf("act-stale");
+    if (evidence.rule !== "listing.ship_update") throw new Error(evidence.rule);
+
+    expect(
+      briefText(actionBrief({ ...evidence, storeUpdatedAt }), zone, "12h"),
+    ).toMatch(new RegExp(`^Last update ${day} · `));
+  });
+
+  it.each([
+    ["America/Los_Angeles", "2026-07-11T03:00:00.000Z", "Jul 10, 2026"],
+    ["Pacific/Kiritimati", "2026-07-10T11:00:00.000Z", "Jul 11, 2026"],
+  ])(
+    "dates the oldest unanswered review in %s",
+    (zone, oldestUnansweredAt, day) => {
+      const evidence = evidenceOf("act-reply");
+      if (evidence.rule !== "reviews.reply_negative") {
+        throw new Error(evidence.rule);
+      }
+
+      expect(
+        briefText(
+          actionBrief({ ...evidence, oldestUnansweredAt }),
+          zone,
+          "12h",
+        ),
+      ).toMatch(new RegExp(`oldest from ${day}$`));
+    },
+  );
+
   it("has a reason for every rule the mock queue holds", () => {
     const rules = new Set<string>();
     for (const action of ACTIONS) {
       if (!action.evidence) continue;
       rules.add(action.rule);
-      expect(briefText(actionBrief(action.evidence))).not.toBe("");
+      expect(briefText(actionBrief(action.evidence), "UTC", "12h")).not.toBe(
+        "",
+      );
     }
 
     expect(ACTION_RULES.filter((rule) => !rules.has(rule))).toEqual([]);

@@ -185,6 +185,7 @@ export const HEALTH: HealthStatus = {
   redis: "up",
   pipeline: {
     lastDailyRunAt: new Date().toISOString(),
+    lastDailyRunStartedAt: new Date(Date.now() - 60 * 60 * 1000).toISOString(),
     stale: false,
     failedJobs: 0,
     actions: { generatedAt: new Date().toISOString(), open: 0 },
@@ -197,6 +198,9 @@ export const HEALTH_DEGRADED: HealthStatus = {
   redis: "up",
   pipeline: {
     lastDailyRunAt: new Date(Date.now() - 32 * 60 * 60 * 1000).toISOString(),
+    lastDailyRunStartedAt: new Date(
+      Date.now() - 33 * 60 * 60 * 1000,
+    ).toISOString(),
     stale: true,
     failedJobs: 3,
     actions: { generatedAt: null, open: 0 },
@@ -667,6 +671,8 @@ export const APP_1_RANKINGS: RankingSeries = {
 export const PL_HISTORY_COOKIE = "e2e-pl-history";
 
 export const NO_APPS_COOKIE = "e2e-no-apps";
+
+export const DAILY_RUNS_COOKIE = "e2e-daily-runs";
 
 export const STALE_CAPTURE_COOKIE = "e2e-stale-capture";
 
@@ -1474,7 +1480,7 @@ export const APP_1_RATINGS_HISTOGRAM: RatingsHistogram = {
   available: true,
   counts: { 1: 420, 2: 310, 3: 940, 4: 4820, 5: 17230 },
   total: 23720,
-  capturedAt: utcDaysAgo(1),
+  capturedAt: utcTimestampDaysAgo(1),
 };
 
 export const APP_1_COMPETITORS: CompetitorItem[] = [
@@ -1521,6 +1527,7 @@ export const APP_1_DETAIL: AppDetail = {
   },
   competitors: APP_1_COMPETITORS,
   group: null,
+  folderId: null,
 };
 
 export const APP_1_LISTING_MARKETS: ListingMarket[] = [
@@ -1643,6 +1650,7 @@ export const APP_1: AppListItem = {
   trackedKeywordCount: 5,
   competitorCount: 1,
   groupId: null,
+  folderId: null,
 };
 
 export const APP_1_DE_DETAIL: AppDetail = {
@@ -1668,6 +1676,7 @@ export const APP_1_DE_DETAIL: AppDetail = {
   },
   competitors: [],
   group: null,
+  folderId: null,
 };
 
 export const APP_2_SUMMARY: AppSummary = {
@@ -1721,6 +1730,7 @@ export const APP_2_DETAIL: AppDetail = {
   },
   competitors: [],
   group: null,
+  folderId: null,
 };
 
 export const STORE_SEARCH_ICON_URL =
@@ -1846,6 +1856,7 @@ export const APP_2: AppListItem = {
   trackedKeywordCount: 0,
   competitorCount: 0,
   groupId: null,
+  folderId: null,
 };
 
 export const IMPORTED_APP_DETAIL: AppDetail = {
@@ -1860,6 +1871,7 @@ export const IMPORTED_APP_DETAIL: AppDetail = {
   latestSnapshot: null,
   competitors: [],
   group: null,
+  folderId: null,
 };
 
 export const IMPORTED_APP: AppListItem = {
@@ -1874,6 +1886,7 @@ export const IMPORTED_APP: AppListItem = {
   trackedKeywordCount: 0,
   competitorCount: 0,
   groupId: null,
+  folderId: null,
 };
 
 const EMPTY_RANKINGS: RankingSeries = { series: [] };
@@ -2362,9 +2375,9 @@ export const APP_1_CHANGE_IMPACT: ChangeImpactReport = {
             measured: 5,
           },
           medianPositionChange: -3,
-          visibilityBefore: 38.4,
+          visibilityBefore: 26.6,
           visibilityAfter: 42.1,
-          visibilityChange: 3.7,
+          visibilityChange: 15.5,
           overlappingChanges: [],
         },
         {
@@ -2573,6 +2586,7 @@ export const APP_LONG_DETAIL: AppDetail = {
   },
   competitors: [],
   group: null,
+  folderId: null,
 };
 
 export const APP_LONG_KEYWORDS: TrackedKeywordItem[] = [
@@ -2758,6 +2772,7 @@ export const APP_COMBOS_DETAIL: AppDetail = {
   },
   competitors: [],
   group: null,
+  folderId: null,
 };
 
 export const APP_TICKS_DETAIL: AppDetail = {
@@ -2916,6 +2931,7 @@ export const APP_LONG: AppListItem = {
   trackedKeywordCount: 1,
   competitorCount: 0,
   groupId: null,
+  folderId: null,
 };
 
 const GP_SHORT_DESCRIPTION =
@@ -3182,6 +3198,7 @@ export const APP_GP_DETAIL: AppDetail = {
   },
   competitors: APP_GP_COMPETITORS,
   group: null,
+  folderId: null,
 };
 
 export const APP_GP: AppListItem = {
@@ -3196,6 +3213,7 @@ export const APP_GP: AppListItem = {
   trackedKeywordCount: 3,
   competitorCount: 1,
   groupId: null,
+  folderId: null,
 };
 
 export const GAP_STATE_COOKIE = "e2e_gap_state";
@@ -4677,6 +4695,7 @@ export const PORTFOLIO: PortfolioSummary = {
       iconUrl: null,
       groupId: null,
       groupName: null,
+      folderId: null,
       visibility: { current: 62.4, delta7d: 5 },
       sparkline: FOCUS_TIMER_TREND,
       trackedKeywords: 5,
@@ -4693,6 +4712,7 @@ export const PORTFOLIO: PortfolioSummary = {
       iconUrl: APP_2_ICON_URL,
       groupId: null,
       groupName: null,
+      folderId: null,
       visibility: { current: 10, delta7d: null },
       sparkline: [],
       trackedKeywords: 0,
@@ -4709,6 +4729,7 @@ export const PORTFOLIO: PortfolioSummary = {
       iconUrl: null,
       groupId: null,
       groupName: null,
+      folderId: null,
       visibility: { current: 31.5, delta7d: -2 },
       sparkline: [],
       trackedKeywords: 3,
@@ -4724,6 +4745,7 @@ export const PORTFOLIO: PortfolioSummary = {
       iconUrl: null,
       groupId: null,
       groupName: null,
+      folderId: null,
       visibility: { current: 24.8, delta7d: 3 },
       sparkline: TOMATO_CLOCK_TREND,
       trackedKeywords: 3,
@@ -5078,6 +5100,7 @@ export const PENDING_PORTFOLIO_APP: PortfolioSummary["apps"][number] = {
   iconUrl: null,
   groupId: null,
   groupName: null,
+  folderId: null,
   visibility: { current: 0, delta7d: null },
   sparkline: [],
   trackedKeywords: 0,
@@ -5108,6 +5131,7 @@ export const MANY_PORTFOLIO_APPS: PortfolioSummary["apps"] = MANY_APP_NAMES.map(
     iconUrl: null,
     groupId: null,
     groupName: null,
+    folderId: null,
     visibility: { current: 8 - index, delta7d: null },
     sparkline: [],
     trackedKeywords: 2,
@@ -5125,6 +5149,7 @@ export const IMPORTED_PORTFOLIO_APP: PortfolioSummary["apps"][number] = {
   iconUrl: null,
   groupId: null,
   groupName: null,
+  folderId: null,
   visibility: { current: 0, delta7d: null },
   sparkline: [],
   trackedKeywords: 0,
@@ -5560,6 +5585,11 @@ export const ACTIONS: ActionItem[] = [
       latestVersion: "4.2.0",
       negativeShare: 0.25,
       sampleReviewIds: ["rev-1", "rev-2"],
+      release: { version: "4.2.0", releasedOn: "2026-07-20", lowShare: 0.4 },
+      markets: [
+        { country: "de", from: 4.6, to: 4.2, ratingCount: 320 },
+        { country: "fr", from: 4.5, to: 4.4, ratingCount: 210 },
+      ],
     },
   },
   {
@@ -5631,7 +5661,7 @@ export const ACTIONS: ActionItem[] = [
     status: "SNOOZED",
     priority: "high",
     impact: 60,
-    snoozedUntil: "2026-08-15T00:00:00.000Z",
+    snoozedUntil: "2036-08-15T00:00:00.000Z",
     scope: { ...APP_SCOPE, keywordId: "kw-2", keywordText: "streak counter" },
     evidence: {
       rule: "keyword.defend",
@@ -6357,6 +6387,27 @@ export const METADATA_DRAFTS: MetadataDraft[] = [
   },
 ];
 
+export const PLAY_POLICY_TITLE_DRAFT = "Free Pomodoro Timer";
+
+export const PLAY_METADATA_DRAFTS: MetadataDraft[] = [
+  {
+    field: "title",
+    value: PLAY_POLICY_TITLE_DRAFT,
+    chars: PLAY_POLICY_TITLE_DRAFT.length,
+    limit: 30,
+    issues: [
+      {
+        rule: "policy-term",
+        severity: "error",
+        message: 'Google Play does not allow "free" here.',
+        offendingText: "free",
+      },
+    ],
+    rationale: "Leads with the primary keyword.",
+  },
+  ...METADATA_DRAFTS.filter((draft) => draft.field === "description"),
+];
+
 export const LONG_DESCRIPTION =
   "Deep Focus Timer turns every study session, deep work block and quiet reading hour into a calm, measurable routine that keeps you away from notifications, tabs and the endless scroll while the timer runs. Plan your day with a productivity app built for calm minds. A quiet routine, a quiet desk and a quiet phone make a calm productivity app feel natural.";
 
@@ -6921,6 +6972,16 @@ export const APP_AUDIT: AppAuditResult = {
         link: {
           href: "https://developer.apple.com/app-store/in-app-events/",
           label: "About in-app events",
+        },
+      },
+      {
+        id: "event-freshness",
+        label: "Event freshness",
+        status: "pass",
+        detail: "The next approved event starts in 9 days.",
+        link: {
+          href: "https://developer.apple.com/help/app-store-connect/offer-in-app-events/offer-in-app-events",
+          label: "Offer an in-app event",
         },
       },
       {

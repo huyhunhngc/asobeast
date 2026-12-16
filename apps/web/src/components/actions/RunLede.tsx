@@ -2,8 +2,9 @@
 
 import { Fragment } from "react";
 import { useSuspenseQuery } from "@tanstack/react-query";
+import { LocalTime } from "@/components/layout/LocalTime";
 import { actionActivityScope } from "@/lib/action-filters";
-import { formatDateTime, formatNumber, pluralize } from "@/lib/format";
+import { formatNumber, pluralize } from "@/lib/format";
 import { actionActivityOptions, actionSummaryFor } from "@/lib/queries";
 import { NOT_GENERATED_LEDE, QUIET_RUN_LEDE, runChanges } from "./run-lede";
 
@@ -52,9 +53,7 @@ export function RunFacts({ appId }: { appId?: string }) {
       {summary.generatedAt ? (
         <span>
           <span>Generated </span>
-          <time dateTime={summary.generatedAt}>
-            {formatDateTime(summary.generatedAt)}
-          </time>
+          <LocalTime value={summary.generatedAt} />
         </span>
       ) : (
         <span>Not generated yet</span>

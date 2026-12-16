@@ -193,12 +193,75 @@ const PLAY: ChangeTimeline = {
   ],
 };
 
+const RELEASES: ChangeTimeline = {
+  events: [
+    change(2, {
+      ...rival("Deep Work Clock", "comp-2"),
+      field: "version",
+      before: "1.2",
+      after: "1.3",
+    }),
+    change(3, { field: "screenshots", before: "4", after: "6" }),
+    change(4, { field: "subtitle", before: "Timer", after: "Focus timer" }),
+    change(5, { field: "version", before: "2.4.0", after: "2.5.0" }),
+    change(5, { field: "title", before: "Focus", after: "Focus Timer" }),
+    change(5, {
+      ...rival("Deep Work Clock", "comp-2"),
+      field: "version",
+      before: "1.1",
+      after: "1.2",
+    }),
+  ],
+};
+
+const CHANGES_PAGE_LIMIT = 200;
+
+export const RIVAL_FLOOD_OWN_DAYS_AGO = 6;
+
+const RIVAL_FLOOD: ChangeTimeline = {
+  events: [
+    ...Array.from({ length: CHANGES_PAGE_LIMIT }, (_, index) =>
+      change(1, {
+        ...rival("Rival Focus", "comp-1"),
+        field: "description",
+        before: String(1000 + index),
+        after: String(1001 + index),
+      }),
+    ),
+    change(RIVAL_FLOOD_OWN_DAYS_AGO, {
+      field: "version",
+      before: "2.4.0",
+      after: "2.5.0",
+    }),
+  ],
+};
+
 const STATES: Record<string, ChangeTimeline> = {
   busy: BUSY,
   competitors: COMPETITORS_ONLY,
+  rivalFlood: RIVAL_FLOOD,
   play: PLAY,
+  releases: RELEASES,
   store: STORE,
 };
+
+export function filteredChanges(
+  { events }: ChangeTimeline,
+  query: URLSearchParams,
+): ChangeTimeline {
+  const owner = query.get("owner") ?? "all";
+  const fields = query.get("fields")?.split(",") ?? [];
+  return {
+    events: events
+      .filter(
+        (event) =>
+          (owner === "all" ||
+            event.isCompetitor === (owner === "competitors")) &&
+          (fields.length === 0 || fields.includes(event.field)),
+      )
+      .slice(0, CHANGES_PAGE_LIMIT),
+  };
+}
 
 export const changesState = (
   state: string | undefined,

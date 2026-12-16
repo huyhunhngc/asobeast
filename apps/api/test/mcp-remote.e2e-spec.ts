@@ -10,6 +10,8 @@ import type {
   AlertEventList,
   ApiErrorEnvelope,
   CompetitorAnalysis,
+  CompetitorsSinceYesterday,
+  RankingsComparison,
   SerpSnapshot,
 } from '@asobeast/shared';
 import { MCP_TOOLS } from '@asobeast/mcp-tools';
@@ -439,6 +441,90 @@ describe('Remote MCP transport (e2e)', () => {
     expect(JSON.parse(viaMcp?.content?.[0].text ?? 'null')).toEqual(
       viaRest.body,
     );
+  });
+
+  it('matches the rest api for the shelf presence of an app', async () => {
+    const appId = await fixtureAppId();
+
+    const [viaMcp, viaRest] = await Promise.all([
+      callTool('shelf_presence', { appId }),
+      request(app.getHttpServer())
+        .get(`/apps/${appId}/competitors/shelf-presence`)
+        .set('Authorization', `Bearer ${TOKEN}`)
+        .expect(200),
+    ]);
+
+    expect(viaMcp?.isError).toBeUndefined();
+    expect(JSON.parse(viaMcp?.content?.[0].text ?? 'null')).toEqual(
+      viaRest.body,
+    );
+  });
+
+  it('matches the rest api for competitors_since_yesterday', async () => {
+    const primary = await fixtureAppId();
+    const rival = await prisma.app.create({
+      data: {
+        workspaceId: DEFAULT_WORKSPACE_ID,
+        store: Store.APP_STORE,
+        storeAppId: '555000333',
+        country: 'us',
+        name: 'Rival Release',
+        isCompetitor: true,
+        primaryAppId: primary,
+      },
+    });
+    await prisma.changeEvent.create({
+      data: {
+        appId: rival.id,
+        field: 'version',
+        before: '1.0',
+        after: '1.1',
+        capturedAt: new Date(),
+      },
+    });
+
+    const [viaMcp, viaRest] = await Promise.all([
+      callTool('competitors_since_yesterday', { appId: primary }),
+      request(app.getHttpServer())
+        .get(`/apps/${primary}/competitors/since-yesterday`)
+        .set('Authorization', `Bearer ${TOKEN}`)
+        .expect(200),
+    ]);
+
+    expect(viaMcp?.isError).toBeUndefined();
+    const answer = JSON.parse(
+      viaMcp?.content?.[0].text ?? 'null',
+    ) as CompetitorsSinceYesterday;
+    expect(answer).toEqual(viaRest.body);
+    expect(answer.moves.map((move) => [move.kind, move.competitor.id])).toEqual(
+      [['version', rival.id]],
+    );
+  });
+
+  it('matches the rest api for the rankings comparison', async () => {
+    const appId = await fixtureAppId();
+
+    const [viaMcp, viaRest] = await Promise.all([
+      callTool('compare_rankings', { appId }),
+      request(app.getHttpServer())
+        .get(`/apps/${appId}/rankings/compare`)
+        .set('Authorization', `Bearer ${TOKEN}`)
+        .expect(200),
+    ]);
+
+    expect(viaMcp?.isError).toBeUndefined();
+    const comparison = JSON.parse(
+      viaMcp?.content?.[0].text ?? 'null',
+    ) as RankingsComparison;
+    expect(comparison).toEqual(viaRest.body);
+    expect(comparison.from).toHaveProperty('day');
+    expect(comparison.to).toHaveProperty('day');
+    expect(comparison).toMatchObject({
+      enteredTopTen: [],
+      leftTopTen: [],
+      newlyRanked: [],
+      noLongerRanked: [],
+    });
   });
 
   it('matches the rest api for the localizations of an app', async () => {

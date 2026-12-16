@@ -39,12 +39,7 @@ import {
 } from "@/components/ui/card";
 import { ChartContainer } from "@/components/ui/chart";
 import { EmptyState } from "@/components/ui/empty-state";
-import {
-  formatCountry,
-  formatDateTime,
-  formatNumber,
-  storeLabel,
-} from "@/lib/format";
+import { formatCountry, formatNumber, storeLabel } from "@/lib/format";
 import { useIsMobile } from "@/lib/use-is-mobile";
 import {
   DotContext,
@@ -62,6 +57,8 @@ import {
   type Storefront,
 } from "./inspection-map";
 import { storefrontName } from "./inspection-format";
+import { PhraseText } from "@/components/layout/LocalTime";
+import { momentPart, type Phrase } from "@/lib/moment-phrase";
 
 const SELECT_KEYS = new Set(["Enter", " "]);
 const EDGE_KEYS: Readonly<Record<string, "first" | "last">> = {
@@ -95,7 +92,7 @@ function EmptyMap({ storefront }: { storefront: Storefront }) {
 function mapFooter(
   points: readonly InspectionPoint[],
   storefront: Storefront,
-): string {
+): Phrase {
   const place = storefrontName(storefront.store, storefront.country);
   const latest = points.reduce<string | null>(
     (newest, point) =>
@@ -106,8 +103,8 @@ function mapFooter(
     null,
   );
   return latest === null
-    ? `${place} · nothing inspected yet`
-    : `${place} · latest ${formatDateTime(latest)}`;
+    ? [`${place} · nothing inspected yet`]
+    : [`${place} · latest `, momentPart(latest)];
 }
 
 const isNavigationKey = (key: string): boolean =>
@@ -293,7 +290,9 @@ export function InspectionMap({
       </CardContent>
       {hops}
       <CardFooter className="flex-wrap justify-between gap-x-4 gap-y-1">
-        <span>{mapFooter(points, storefront)}</span>
+        <span>
+          <PhraseText phrase={mapFooter(points, storefront)} />
+        </span>
         {hops ? <span>A suggestion inspects in one click</span> : null}
       </CardFooter>
     </Card>

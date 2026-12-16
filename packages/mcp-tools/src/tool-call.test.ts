@@ -107,6 +107,30 @@ describe("requestOf", () => {
     ).toBe(false);
   });
 
+  it("reads the pages that recommend an app as a read only call", () => {
+    const tool = toolByName("shelf_presence")!;
+
+    expect(requestOf(tool, { appId: "app_1" })).toEqual({
+      method: "GET",
+      path: "/apps/app_1/competitors/shelf-presence",
+    });
+    expect(annotationsOf(tool)).toMatchObject({ readOnlyHint: true });
+    expect(tool.inputSchema.safeParse({ appId: 42 }).success).toBe(false);
+    expect(tool.inputSchema.safeParse({}).success).toBe(false);
+  });
+
+  it("reads what competitors did since yesterday as a read only call", () => {
+    const tool = toolByName("competitors_since_yesterday")!;
+
+    expect(requestOf(tool, { appId: "app_1" })).toEqual({
+      method: "GET",
+      path: "/apps/app_1/competitors/since-yesterday",
+    });
+    expect(annotationsOf(tool)).toMatchObject({ readOnlyHint: true });
+    expect(tool.inputSchema.safeParse({ appId: 42 }).success).toBe(false);
+    expect(tool.inputSchema.safeParse({}).success).toBe(false);
+  });
+
   it("suggests markets as a read only call", () => {
     const tool = toolByName("market_suggestions")!;
 
@@ -126,6 +150,22 @@ describe("requestOf", () => {
     });
     expect(requestOf(tool, { appId: "a/b" })).toMatchObject({
       path: "/apps/a%2Fb/run-status",
+    });
+    expect(annotationsOf(tool)).toMatchObject({ readOnlyHint: true });
+  });
+
+  it("reads the days the daily run ran or missed as a read only call", () => {
+    const tool = toolByName("daily_runs")!;
+
+    expect(requestOf(tool, {})).toEqual({
+      method: "GET",
+      path: "/jobs/daily-runs",
+      params: { from: undefined, to: undefined },
+    });
+    expect(requestOf(tool, { from: "2026-12-01", to: "2026-12-06" })).toEqual({
+      method: "GET",
+      path: "/jobs/daily-runs",
+      params: { from: "2026-12-01", to: "2026-12-06" },
     });
     expect(annotationsOf(tool)).toMatchObject({ readOnlyHint: true });
   });

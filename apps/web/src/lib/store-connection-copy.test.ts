@@ -14,7 +14,14 @@ import {
   STORE_CONSOLES,
   needsAdminKey,
   replyAccessLine,
+  verifiedLine,
 } from "./store-connection-copy";
+import { phraseText } from "./moment-phrase";
+
+const statusIn = (item: StoreConnectionItem, zone: string) => {
+  const status = connectionStatusLine(item);
+  return { tone: status.tone, text: phraseText(status.text, zone, "12h") };
+};
 
 const APP: StoreConnectionApp = {
   appId: "app-1",
@@ -40,7 +47,7 @@ const ITEM: StoreConnectionItem = {
 
 describe("connectionStatusLine", () => {
   it("warns when the store refused the key", () => {
-    expect(connectionStatusLine({ ...ITEM, status: "rejected" })).toEqual({
+    expect(statusIn({ ...ITEM, status: "rejected" }, "UTC")).toEqual({
       tone: "warning",
       text: "App Store Connect refused this key. Verify it again, or connect a new key.",
     });
@@ -51,7 +58,7 @@ describe("connectionStatusLine", () => {
       "Apple asks the account holder to accept the latest agreement in App Store Connect, under Business. Accept it, then verify the key again.";
 
     expect(
-      connectionStatusLine({ ...ITEM, status: "rejected", lastError: reason }),
+      statusIn({ ...ITEM, status: "rejected", lastError: reason }, "UTC"),
     ).toEqual({ tone: "warning", text: reason });
   });
 
@@ -60,20 +67,26 @@ describe("connectionStatusLine", () => {
       "This key can download reports but not request them. Connect an Admin key once; a Sales and Reports key can take over afterwards.";
 
     expect(
-      connectionStatusLine({
-        ...ITEM,
-        reportAccess: "readOnly",
-        lastError: reason,
-      }),
+      statusIn(
+        {
+          ...ITEM,
+          reportAccess: "readOnly",
+          lastError: reason,
+        },
+        "UTC",
+      ),
     ).toEqual({ tone: "warning", text: reason });
   });
 
   it("says it waits for the first report while no day is stored", () => {
     expect(
-      connectionStatusLine({
-        ...ITEM,
-        apps: [{ ...APP, firstDate: null, lastDate: null }],
-      }),
+      statusIn(
+        {
+          ...ITEM,
+          apps: [{ ...APP, firstDate: null, lastDate: null }],
+        },
+        "UTC",
+      ),
     ).toEqual({
       tone: "muted",
       text: "Waiting for Apple's first report, usually within two days of connecting.",
@@ -81,10 +94,52 @@ describe("connectionStatusLine", () => {
   });
 
   it("names the last sync once data arrived", () => {
-    expect(connectionStatusLine(ITEM)).toEqual({
+    expect(statusIn(ITEM, "UTC")).toEqual({
       tone: "muted",
       text: "Last synced Oct 15, 2026, 5:31 AM UTC",
     });
+  });
+
+  it("names the last sync in the viewer's zone", () => {
+    expect(statusIn(ITEM, "America/Los_Angeles").text).toBe(
+      "Last synced Oct 14, 2026, 10:31 PM UTC-7",
+    );
+  });
+});
+
+describe("the connection days", () => {
+  it.each([
+    ["2026-10-01T03:00:00.000Z", "America/Los_Angeles", "Sep 30, 2026"],
+    ["2026-10-01T12:00:00.000Z", "Pacific/Kiritimati", "Oct 2, 2026"],
+    ["2026-10-01T03:00:00.000Z", "UTC", "Oct 1, 2026"],
+  ])(
+    "names the day a connection made at %s was made in %s",
+    (createdAt, zone, day) => {
+      for (const store of ["APP_STORE", "GOOGLE_PLAY"] as const) {
+        expect(
+          STORE_CONSOLES[store].facts({ ...ITEM, store, createdAt }, zone),
+        ).toContainEqual(["Connected", day]);
+      }
+    },
+  );
+
+  it.each([
+    [
+      "2026-10-01T03:00:00.000Z",
+      "America/Los_Angeles",
+      "Verified Sep 30, 2026",
+    ],
+    ["2026-10-01T12:00:00.000Z", "Pacific/Kiritimati", "Verified Oct 2, 2026"],
+    ["2026-10-01T03:00:00.000Z", "UTC", "Verified Oct 1, 2026"],
+  ])(
+    "names the day a key verified at %s was checked in %s",
+    (verifiedAt, zone, line) => {
+      expect(verifiedLine({ ...ITEM, verifiedAt }, zone)).toBe(line);
+    },
+  );
+
+  it("has no verified line before the first check", () => {
+    expect(verifiedLine({ ...ITEM, verifiedAt: null }, "UTC")).toBeNull();
   });
 });
 
@@ -162,7 +217,7 @@ describe("google play copy", () => {
   };
 
   it("names the service account, key id and bucket", () => {
-    expect(STORE_CONSOLES.GOOGLE_PLAY.facts(PLAY).slice(0, 3)).toEqual([
+    expect(STORE_CONSOLES.GOOGLE_PLAY.facts(PLAY, "UTC").slice(0, 3)).toEqual([
       ["Service account", "reports@focus-123.iam.gserviceaccount.com"],
       ["Key ID", "a1b2c3d4e5f6"],
       ["Bucket", "pubsite_prod_rev_01234567890987654321"],
@@ -170,12 +225,15 @@ describe("google play copy", () => {
   });
 
   it("names the google account and bucket of a sign in, with no key facts", () => {
-    const facts = STORE_CONSOLES.GOOGLE_PLAY.facts({
-      ...PLAY,
-      credential: "googleAccount",
-      issuerId: "owner@example.com",
-      keyId: "1098765",
-    });
+    const facts = STORE_CONSOLES.GOOGLE_PLAY.facts(
+      {
+        ...PLAY,
+        credential: "googleAccount",
+        issuerId: "owner@example.com",
+        keyId: "1098765",
+      },
+      "UTC",
+    );
 
     expect(facts.map(([term]) => term)).toEqual([
       "Google account",
@@ -186,15 +244,15 @@ describe("google play copy", () => {
   });
 
   it("says google refused the connection and what to do", () => {
-    expect(connectionStatusLine({ ...PLAY, status: "rejected" }).text).toBe(
+    expect(statusIn({ ...PLAY, status: "rejected" }, "UTC").text).toBe(
       "Google refused this connection. Check its access in Play Console, verify it again, or reconnect.",
     );
   });
 
   it("waits for the first file and labels an app without files", () => {
-    expect(
-      connectionStatusLine({ ...PLAY, lastSyncedAt: null }).text,
-    ).toContain("first store performance file");
+    expect(statusIn({ ...PLAY, lastSyncedAt: null }, "UTC").text).toContain(
+      "first store performance file",
+    );
     expect(appStateLabel("unmatched", "GOOGLE_PLAY")).toBe(
       "No files in this bucket",
     );

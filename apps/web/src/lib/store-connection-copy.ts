@@ -6,7 +6,8 @@ import {
   type StoreConnectionItem,
   type StoreReportState,
 } from "@asobeast/shared";
-import { formatDate, formatDateTime } from "./format";
+import { formatDay, formatMomentDate } from "./format";
+import { momentPart, type Phrase } from "./moment-phrase";
 
 export const STORE_CONNECTIONS_SECTION_ID = "store-connections";
 export const STORE_CONNECTIONS_PATH = `${INTEGRATIONS_PATH}#${STORE_CONNECTIONS_SECTION_ID}`;
@@ -41,13 +42,13 @@ export interface StoreConsoleCopy {
   waiting: string;
   disconnect: string;
   states: Record<StoreReportState, string>;
-  facts: (item: StoreConnectionItem) => [string, string][];
+  facts: (item: StoreConnectionItem, zone: string) => [string, string][];
 }
 
-const connectedOn = (item: StoreConnectionItem): [string, string] => [
-  "Connected",
-  formatDate(item.createdAt),
-];
+const connectedOn = (
+  item: StoreConnectionItem,
+  zone: string,
+): [string, string] => ["Connected", formatMomentDate(item.createdAt, zone)];
 
 export const STORE_CONSOLES: Record<Store, StoreConsoleCopy> = {
   APP_STORE: {
@@ -77,11 +78,11 @@ export const STORE_CONSOLES: Record<Store, StoreConsoleCopy> = {
       forbidden: "Needs an Admin key",
       stopped: "Stopped by Apple, verify to request again",
     },
-    facts: (item) => [
+    facts: (item, zone) => [
       ["Issuer ID", item.issuerId],
       ["Key ID", item.keyId],
       ["Fingerprint", item.keyFingerprint],
-      connectedOn(item),
+      connectedOn(item, zone),
     ],
   },
   GOOGLE_PLAY: {
@@ -112,37 +113,52 @@ export const STORE_CONSOLES: Record<Store, StoreConsoleCopy> = {
       forbidden: "No access to this app",
       stopped: "Stopped, verify to read again",
     },
-    facts: (item) =>
+    facts: (item, zone) =>
       item.credential === "googleAccount"
         ? [
             ["Google account", item.issuerId],
             ["Bucket", item.bucket ?? "—"],
-            connectedOn(item),
+            connectedOn(item, zone),
           ]
         : [
             ["Service account", item.issuerId],
             ["Key ID", item.keyId],
             ["Bucket", item.bucket ?? "—"],
             ["Fingerprint", item.keyFingerprint],
-            connectedOn(item),
+            connectedOn(item, zone),
           ],
   },
 };
 
-export function connectionStatusLine(item: StoreConnectionItem): StatusLine {
+export interface ConnectionStatus {
+  tone: StatusLine["tone"];
+  text: Phrase;
+}
+
+export function connectionStatusLine(
+  item: StoreConnectionItem,
+): ConnectionStatus {
   const copy = STORE_CONSOLES[item.store];
   if (item.status === "rejected") {
-    return { tone: "warning", text: item.lastError ?? copy.refused };
+    return { tone: "warning", text: [item.lastError ?? copy.refused] };
   }
-  if (item.lastError) return { tone: "warning", text: item.lastError };
+  if (item.lastError) return { tone: "warning", text: [item.lastError] };
   if (!item.lastSyncedAt || item.apps.every((app) => app.lastDate === null)) {
-    return { tone: "muted", text: copy.waiting };
+    return { tone: "muted", text: [copy.waiting] };
   }
   return {
     tone: "muted",
-    text: `Last synced ${formatDateTime(item.lastSyncedAt)}`,
+    text: ["Last synced ", momentPart(item.lastSyncedAt)],
   };
 }
+
+export const verifiedLine = (
+  item: StoreConnectionItem,
+  zone: string,
+): string | null =>
+  item.verifiedAt
+    ? `Verified ${formatMomentDate(item.verifiedAt, zone)}`
+    : null;
 
 const REPLY_ROLE_NEEDED: Record<Store, string> = {
   APP_STORE:
@@ -183,5 +199,5 @@ export function appStateLabel(
 
 export function historyLine(app: StoreConnectionApp): string {
   if (!app.firstDate || !app.lastDate) return "No data yet";
-  return `Data from ${formatDate(app.firstDate)} to ${formatDate(app.lastDate)}`;
+  return `Data from ${formatDay(app.firstDate)} to ${formatDay(app.lastDate)}`;
 }

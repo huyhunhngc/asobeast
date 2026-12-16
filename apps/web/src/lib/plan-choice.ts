@@ -10,7 +10,7 @@ import {
   type PlanLimits,
   type TrialOffer,
 } from "@asobeast/shared";
-import { formatDate, formatDateIn, pluralize } from "@/lib/format";
+import { formatMomentDate, pluralize } from "@/lib/format";
 
 export type PlanAction =
   "current" | "checkout" | "trial" | "change" | "resume" | "pending";
@@ -51,6 +51,8 @@ export const MEMBER_BILLING_NOTE = `${MEMBER_BILLING_TITLE}.`;
 export const ASK_THE_OWNER = "Ask your workspace owner to choose a plan.";
 
 const CHOOSE_A_PLAN = "Choose a plan to unlock AsoBeast.";
+
+const PLAN_ENDED = "Your plan has ended. Your data is still here.";
 
 const START_ON_THE_PLAN_PAGE = "Start your free trial from the plan page.";
 
@@ -103,9 +105,9 @@ export function pausedNotice(
   return trialChargeDeclined(plan) ? TRIAL_CHARGE_DECLINED : COLLECTION_PAUSED;
 }
 
-function scheduledSwitch(plan: AccountPlan): string | null {
+function scheduledSwitch(plan: AccountPlan, zone: string): string | null {
   if (!plan.scheduledPlan || !plan.renewsAt) return null;
-  return `${PLANS[plan.scheduledPlan].displayName} on ${formatDate(plan.renewsAt)}`;
+  return `${PLANS[plan.scheduledPlan].displayName} on ${formatMomentDate(plan.renewsAt, zone)}`;
 }
 
 export function trialPriceLabel(plan: AccountPlan): string | null {
@@ -115,8 +117,12 @@ export function trialPriceLabel(plan: AccountPlan): string | null {
     : null;
 }
 
-function nothingCharged(endsAt: string): string {
-  return `Cancelled. Your trial ends on ${formatDate(endsAt)} and nothing is charged.`;
+function accessContinues(endsAt: string, zone: string): string {
+  return `Access continues until ${formatMomentDate(endsAt, zone)}.`;
+}
+
+function nothingCharged(endsAt: string, zone: string): string {
+  return `Cancelled. Your trial ends on ${formatMomentDate(endsAt, zone)} and nothing is charged.`;
 }
 
 function thenCharged(plan: AccountPlan): string {
@@ -127,9 +133,10 @@ function thenCharged(plan: AccountPlan): string {
 export function trialBannerLine(
   daysLeft: number,
   plan: AccountPlan | undefined,
+  zone: string,
 ): string {
   if (plan?.cancelAtPeriodEnd && plan.trialEndsAt) {
-    return `Trial ends on ${formatDate(plan.trialEndsAt)}. Nothing will be charged.`;
+    return `Trial ends on ${formatMomentDate(plan.trialEndsAt, zone)}. Nothing will be charged.`;
   }
   const remaining = `Trial ends in ${daysLeft} day${daysLeft === 1 ? "" : "s"}`;
   const price = plan ? trialPriceLabel(plan) : null;
@@ -179,7 +186,7 @@ export function trialEndLabel(
   offer: TrialOffer,
   { now, timeZone }: ViewerClock,
 ): string {
-  return formatDateIn(trialEndsOn(offer, now), timeZone);
+  return formatMomentDate(trialEndsOn(offer, now), timeZone);
 }
 
 function trialLine(offer: TrialOffer, clock: ViewerClock): string {
@@ -332,29 +339,40 @@ export function planActionLabel(
   return action === "checkout" ? `Choose ${displayName}` : ACTION_LABEL[action];
 }
 
-function paywallTrialLine(plan: AccountPlan): string | null {
+function paywallTrialLine(plan: AccountPlan, zone: string): string | null {
   const trialEnd = cardTrialEnd(plan);
   if (trialEnd) {
     return plan.cancelAtPeriodEnd
-      ? nothingCharged(trialEnd)
-      : `Your trial runs until ${formatDate(trialEnd)}${thenCharged(plan)}. Change or cancel it in the billing portal.`;
+      ? nothingCharged(trialEnd, zone)
+      : `Your trial runs until ${formatMomentDate(trialEnd, zone)}${thenCharged(plan)}. Change or cancel it in the billing portal.`;
   }
   if (trialChargeDeclined(plan)) return TRIAL_CHARGE_DECLINED;
   if (plan.plan === "trial" && plan.trialEndsAt) {
-    return `Your trial is active until ${formatDate(plan.trialEndsAt)}.`;
+    return `Your trial is active until ${formatMomentDate(plan.trialEndsAt, zone)}.`;
   }
   return null;
 }
 
-function settingsTrialLine(plan: AccountPlan): string | null {
+function settingsTrialLine(plan: AccountPlan, zone: string): string | null {
   if (plan.plan === "trial" && plan.trialEndsAt) {
-    return `Trial active until ${formatDate(plan.trialEndsAt)}.`;
+    return `Trial active until ${formatMomentDate(plan.trialEndsAt, zone)}.`;
   }
   const trialEnd = cardTrialEnd(plan);
   if (!trialEnd) return null;
   return plan.cancelAtPeriodEnd
-    ? nothingCharged(trialEnd)
-    : `Trial until ${formatDate(trialEnd)}${thenCharged(plan)}.`;
+    ? nothingCharged(trialEnd, zone)
+    : `Trial until ${formatMomentDate(trialEnd, zone)}${thenCharged(plan)}.`;
+}
+
+function lapsedLine(plan: AccountPlan, zone: string): string | null {
+  if (plan.entitled) return null;
+  if (plan.trialEndsAt && !plan.everPaid) {
+    return `Your trial ended on ${formatMomentDate(plan.trialEndsAt, zone)}. Your data is still here.`;
+  }
+  if (!plan.renewsAt && !plan.everPaid) return null;
+  return plan.subscribed && !plan.cancelAtPeriodEnd
+    ? CHOOSE_A_PLAN
+    : PLAN_ENDED;
 }
 
 export function paywallStatusLine(
@@ -367,23 +385,25 @@ export function paywallStatusLine(
   if (plan.trialOffer && !plan.subscribed) {
     return trialLine(plan.trialOffer, clock);
   }
-  const trial = paywallTrialLine(plan);
+  const trial = paywallTrialLine(plan, clock.timeZone);
   if (trial) return trial;
   if (stalled(plan)) return STALLED_ON_THE_PAYWALL;
-  if (plan.trialEndsAt && !plan.entitled) {
-    return `Your trial ended on ${formatDate(plan.trialEndsAt)}. Your data is still here.`;
+  const lapsed = lapsedLine(plan, clock.timeZone);
+  if (lapsed) return lapsed;
+  if (plan.cancelAtPeriodEnd && plan.renewsAt) {
+    return `Your ${PLANS[plan.plan].displayName} plan is cancelled. ${accessContinues(plan.renewsAt, clock.timeZone)}`;
   }
-  const switchTo = scheduledSwitch(plan);
+  const switchTo = scheduledSwitch(plan, clock.timeZone);
   if (switchTo) {
     return `Your ${PLANS[plan.plan].displayName} plan switches to ${switchTo}.`;
   }
   if (plan.renewsAt) {
-    return `Your ${PLANS[plan.plan].displayName} plan renews on ${formatDate(plan.renewsAt)}.`;
+    return `Your ${PLANS[plan.plan].displayName} plan renews on ${formatMomentDate(plan.renewsAt, clock.timeZone)}.`;
   }
   return CHOOSE_A_PLAN;
 }
 
-export function planStatusLine(plan: AccountPlan): string {
+export function planStatusLine(plan: AccountPlan, zone: string): string {
   if (pending(plan)) return PAYMENT_CONFIRMING;
   if (trialChargeDeclined(plan)) return TRIAL_CHARGE_DECLINED;
   if (stalled(plan)) return STALLED_IN_SETTINGS;
@@ -391,14 +411,15 @@ export function planStatusLine(plan: AccountPlan): string {
   if (!plan.entitled) {
     return "Your data stays readable and exportable; tracking resumes when you choose a plan.";
   }
-  const trial = settingsTrialLine(plan);
+  const trial = settingsTrialLine(plan, zone);
   if (trial) return trial;
   if (plan.cancelAtPeriodEnd && plan.renewsAt) {
-    return `Cancelled. Access continues until ${formatDate(plan.renewsAt)}.`;
+    return `Cancelled. ${accessContinues(plan.renewsAt, zone)}`;
   }
-  const switchTo = scheduledSwitch(plan);
+  const switchTo = scheduledSwitch(plan, zone);
   if (switchTo) return `Switches to ${switchTo}.`;
-  if (plan.renewsAt) return `Renews on ${formatDate(plan.renewsAt)}.`;
+  if (plan.renewsAt)
+    return `Renews on ${formatMomentDate(plan.renewsAt, zone)}.`;
   return "Billed monthly until you cancel.";
 }
 

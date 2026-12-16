@@ -70,6 +70,7 @@ test("the settings index lists the sections shown and marks the one in view", as
     "Capacity",
     "Getting started",
     "Alerts",
+    "Time zone and clock",
     "Team",
     "Workspace",
   ]);
@@ -108,7 +109,7 @@ test("a channel says what it sends in one line, long address and every rule incl
   const row = page
     .getByRole("listitem")
     .filter({ hasText: "release-notifications-for-the-whole-mobile-team" });
-  await expect(row.locator('[data-slot="alert-rule"]')).toHaveCount(18);
+  await expect(row.locator('[data-slot="alert-rule"]')).toHaveCount(21);
   await expect(row).toContainText("Confirmed drops · Sends Metadata changed");
   await expect(row).toContainText("Rank dropped · 10+");
   await expect(
@@ -289,11 +290,13 @@ test("scrolling to the end of settings marks each last section on the way", asyn
 
   await scrollPast("alerts", 0.1);
   await expect(current).toHaveText("Alerts");
-  await scrollPast("alerts", 0.5);
+  await scrollPast("time", 0);
+  await expect(current).toHaveText("Time zone and clock");
+  await scrollPast("time", 0.5);
   await expect(current).toHaveText("Team");
-  await scrollPast("alerts", 1);
+  await scrollPast("time", 1);
   await expect(current).toHaveText("Workspace");
-  await scrollPast("alerts", 0.5);
+  await scrollPast("time", 0.5);
   await expect(current).toHaveText("Team");
 });
 

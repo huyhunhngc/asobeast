@@ -4,6 +4,10 @@ import {
   COVERAGE_PREVIEW_MARKETS_COOKIE,
 } from "./coverage-preview.mts";
 import { APP_DRAFT_LOCALES_ID, LONG_DESCRIPTION } from "./fixtures.mts";
+import {
+  METADATA_AUDIT_COOKIE,
+  SUBTITLE_UNREAD_VARIANT,
+} from "./metadata-fixtures.mts";
 import { holdRequest } from "./held-request.mts";
 import { hydrated } from "./hydrated.mts";
 import { fieldRequests, seedLocalizations } from "./localizations.mts";
@@ -158,6 +162,68 @@ test("shows the live value under a changed field and reverts it", async ({
   await expect(revert).toHaveCount(0);
 });
 
+const toastUndo = (page: Page, message: string) =>
+  page
+    .locator("[data-sonner-toast]")
+    .filter({ hasText: message })
+    .getByRole("button", { name: "Undo" });
+
+async function stackTwoUndoToasts(page: Page) {
+  await page.goto("/apps/app-1/metadata?mode=draft");
+  await (await hydrated(field(page, "Title"))).fill("Habit Tracker");
+  await editor(page)
+    .getByRole("button", { name: "Revert title to the live listing" })
+    .click();
+  await field(page, "Subtitle").fill("Study timer for deep work");
+  await editor(page).getByRole("button", { name: "Remove repeats" }).click();
+  await expect(page.locator("[data-sonner-toast]")).toHaveCount(2);
+}
+
+const AT_ONCE = { timeout: 500 };
+
+test("undo on a single toast returns focus to the field", async ({ page }) => {
+  await page.goto("/apps/app-1/metadata?mode=draft");
+  await (
+    await hydrated(field(page, "Subtitle"))
+  ).fill("Study timer for deep work");
+  await editor(page).getByRole("button", { name: "Remove repeats" }).click();
+  const keywordField = field(page, "Keyword field");
+
+  await toastUndo(page, "Removed 4 repeated words").focus();
+  await page.keyboard.press("Enter");
+
+  await expect(page.locator("[data-sonner-toast]")).toHaveCount(0);
+  await expect(keywordField).toBeFocused(AT_ONCE);
+});
+
+test("undo on the newer of two toasts returns focus to the field", async ({
+  page,
+}) => {
+  await stackTwoUndoToasts(page);
+  const keywordField = field(page, "Keyword field");
+
+  await toastUndo(page, "Removed 4 repeated words").focus();
+  await page.keyboard.press("Enter");
+
+  await expect(keywordField).toHaveValue("study timer,deep work");
+  await expect(page.locator("[data-sonner-toast]")).toHaveCount(1);
+  await expect(keywordField).toBeFocused(AT_ONCE);
+});
+
+test("undo on the older of two toasts returns focus to its own field", async ({
+  page,
+}) => {
+  await stackTwoUndoToasts(page);
+  const title = field(page, "Title");
+
+  await toastUndo(page, "Title reverted to the live listing").focus();
+  await page.keyboard.press("Enter");
+
+  await expect(title).toHaveValue("Habit Tracker");
+  await expect(page.locator("[data-sonner-toast]")).toHaveCount(1);
+  await expect(title).toBeFocused(AT_ONCE);
+});
+
 test("shows short description and no subtitle or keyword field on Google Play", async ({
   page,
 }) => {
@@ -203,6 +269,122 @@ test("lists the keywords a new title covers and loses", async ({ page }) => {
     verdict(page).getByTitle("The draft covers 2 of 3, fair", { exact: true }),
   ).toBeVisible();
   await expect(verdict(page).getByRole("img")).toHaveCount(0);
+});
+
+test("lists a keyword an unread subtitle could hold apart from the known misses", async ({
+  page,
+}) => {
+  await withCookie(page, METADATA_AUDIT_COOKIE, SUBTITLE_UNREAD_VARIANT);
+  await page.goto("/apps/app-1/metadata?mode=draft");
+  await expect(field(page, "Subtitle")).toHaveValue("");
+
+  await (await hydrated(field(page, "Title"))).fill("Focus Timer Pro");
+
+  const unread = section(page, "Subtitle not read");
+  await expect(unread).toContainText("pomodoro");
+  await expect(unread).toContainText("productivity app");
+  await expect(section(page, "Still not covered")).toHaveCount(0);
+
+  await field(page, "Subtitle").fill("Pomodoro for deep focus");
+
+  await expect(section(page, "Newly covered")).toContainText("pomodoro");
+  const missing = section(page, "Still not covered");
+  await expect(missing).toContainText("productivity app");
+  await expect(missing).toContainText("Live subtitle not read");
+  await expect(section(page, "Subtitle not read")).toHaveCount(0);
+
+  await field(page, "Subtitle").fill("");
+
+  await expect(section(page, "Subtitle not read")).toContainText("pomodoro");
+  await expect(section(page, "Still not covered")).toHaveCount(0);
+});
+
+test("lists the open action a draft resolves and links to it", async ({
+  page,
+}) => {
+  await page.goto("/apps/app-1/metadata?mode=draft");
+
+  await (
+    await hydrated(field(page, "Subtitle"))
+  ).fill("Habit tracker for students");
+
+  const actions = panel(page).getByRole("group", { name: /Action Center/ });
+  await expect(actions.getByRole("status")).toHaveText("Resolves 1 action");
+  await expect(
+    actions
+      .getByRole("list", { name: "Resolves" })
+      .getByRole("link", { name: 'Add "habit tracker"' }),
+  ).toHaveAttribute("href", "/apps/app-1/actions?action=act-uncovered");
+});
+
+test("keeps focus in the panel when the action link it was on leaves", async ({
+  page,
+}) => {
+  await page.goto("/apps/app-1/metadata?mode=draft");
+  await (
+    await hydrated(field(page, "Subtitle"))
+  ).fill("Habit tracker for students");
+  const resolved = panel(page)
+    .getByRole("group", { name: /Action Center/ })
+    .getByRole("link", { name: 'Add "habit tracker"' });
+  await resolved.focus();
+
+  await page.evaluate(() => {
+    const key = Object.keys(window.localStorage).find((each) =>
+      each.startsWith("asobeast.listingDraft.app-1."),
+    );
+    if (!key) throw new Error("no stored draft");
+    window.localStorage.setItem(key, '{"v":1,"subtitle":"Pomodoro sessions"}');
+    window.dispatchEvent(new StorageEvent("storage", { key }));
+  });
+
+  await expect(resolved).toHaveCount(0);
+  await expect(
+    panel(page).getByRole("button", { name: "About draft coverage" }),
+  ).toBeFocused();
+});
+
+test("names the field a draft breaks as an action it opens", async ({
+  page,
+}) => {
+  await page.goto("/apps/app-1/metadata?mode=draft");
+
+  await (
+    await hydrated(field(page, "Title"))
+  ).fill("Focus Timer Calm Clock Widget Kit");
+
+  const actions = panel(page).getByRole("group", { name: /Action Center/ });
+  await expect(actions.getByRole("status")).toHaveText("Opens 1 action");
+  await expect(
+    actions.getByRole("list", { name: "Opens" }).getByRole("listitem"),
+  ).toContainText("Fix the title");
+});
+
+test("appends the words a link names to its field once", async ({ page }) => {
+  await page.goto(
+    "/apps/app-1/metadata?mode=draft&draftField=subtitle&draftAdd=habit%20tracker",
+  );
+
+  await expect(field(page, "Subtitle")).toHaveValue(
+    "Pomodoro sessions that stick habit tracker",
+  );
+  await expect(page).not.toHaveURL(/draftAdd/);
+
+  await page.reload();
+  await expect(field(page, "Subtitle")).toHaveValue(
+    "Pomodoro sessions that stick habit tracker",
+  );
+});
+
+test("ignores a drafted field the store does not have", async ({ page }) => {
+  await page.goto(
+    "/apps/app-1/metadata?mode=draft&draftField=shortDescription&draftAdd=habit",
+  );
+
+  await expect(page).not.toHaveURL(/draftAdd/);
+  await expect(field(page, "Subtitle")).toHaveValue(
+    "Pomodoro sessions that stick",
+  );
 });
 
 test("says how many tracked keywords the draft covers against the live listing", async ({
@@ -379,6 +561,43 @@ test("fails alone", async ({ page }) => {
   await expect(panel(page).locator(":focus")).toHaveCount(1);
 });
 
+test("names a field over the length a draft can be checked at", async ({
+  page,
+}) => {
+  const sent = previewRequests(page);
+  await page.goto("/apps/app-1/metadata?mode=draft");
+  const fold = editor(page).getByRole("button", { name: "Description" });
+  await (await hydrated(fold)).click();
+  const description = field(page, "Description");
+
+  await description.fill("x".repeat(4001));
+
+  await expect(
+    panel(page).getByText(
+      "The description is 1 character over what a draft can be checked at (4,000). Shorten it to see what it covers.",
+    ),
+  ).toBeVisible();
+  await expect(
+    panel(page).getByText("Could not load what this draft covers."),
+  ).toHaveCount(0);
+  await expect(panel(page).getByRole("button", { name: "Retry" })).toHaveCount(
+    0,
+  );
+
+  await description.press("End");
+  await description.press("Backspace");
+
+  await expect(verdict(page)).toBeVisible();
+  await expect(panel(page).getByText(/over what a draft/)).toHaveCount(0);
+  expect(
+    sent.every(
+      (request) =>
+        (request.postDataJSON() as { description?: string }).description
+          ?.length !== 4001,
+    ),
+  ).toBe(true);
+});
+
 test("keeps focus in the panel when the list it was on leaves", async ({
   page,
 }) => {
@@ -549,6 +768,65 @@ test.describe("the keyword field hand off", () => {
     await expect(
       editor(page).getByText("Matches the live listing"),
     ).toBeVisible();
+  });
+
+  test("appends the words a link names to the keyword field", async ({
+    page,
+  }) => {
+    await page.goto(`${DRAFT_PAGE}&draftField=keywordField&draftAdd=habit`);
+
+    await expect(page).not.toHaveURL(/draftAdd/);
+    await expect(field(page, "Keyword field")).toHaveValue(
+      "study timer,deep work,habit",
+    );
+  });
+
+  test("appends nothing to a keyword field App Store Connect manages", async ({
+    page,
+  }) => {
+    await seedLocalizations(page.request, APP_DRAFT_LOCALES_ID, {
+      fields: { "en-US": ["timer", "focus"] },
+      storeImport: "following",
+    });
+    await page.goto(`${DRAFT_PAGE}&draftField=keywordField&draftAdd=habit`);
+
+    await expect(page).not.toHaveURL(/draftAdd/);
+    await expect(field(page, "Keyword field")).toHaveValue(
+      "study timer,deep work",
+    );
+    expect(
+      await page.evaluate(
+        (key) => window.localStorage.getItem(key),
+        `asobeast.listingDraft.${APP_DRAFT_LOCALES_ID}.en-US`,
+      ),
+    ).toBeNull();
+  });
+
+  test("waits to append to the keyword field until it is known who manages it", async ({
+    page,
+  }) => {
+    await withCookie(page, "e2e-localizations-error", "1");
+    await page.goto(`${DRAFT_PAGE}&draftField=keywordField&draftAdd=habit`);
+    const failed = editor(page).getByText(
+      "Could not read whether App Store Connect manages this keyword field.",
+    );
+    await expect(failed).toBeVisible();
+
+    await expect(page).toHaveURL(/draftAdd=habit/);
+    expect(
+      await page.evaluate(
+        (key) => window.localStorage.getItem(key),
+        `asobeast.listingDraft.${APP_DRAFT_LOCALES_ID}.en-US`,
+      ),
+    ).toBeNull();
+
+    await page.context().clearCookies({ name: "e2e-localizations-error" });
+    await editor(page).getByRole("button", { name: "Retry" }).click();
+
+    await expect(page).not.toHaveURL(/draftAdd/);
+    await expect(field(page, "Keyword field")).toHaveValue(
+      "study timer,deep work,habit",
+    );
   });
 
   test("keeps the drafted field read only until it is known who manages it", async ({

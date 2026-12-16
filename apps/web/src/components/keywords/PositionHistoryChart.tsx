@@ -40,23 +40,25 @@ import {
   notFoundKey,
   type RankingChartData,
 } from "@/components/charts/pivot";
+import { dailyRunNote } from "@/components/charts/daily-runs";
+import { changedFieldsLabel } from "@/lib/change-labels";
 import { formatDayMonth } from "@/lib/format";
-import {
-  changedFieldsLabel,
-  changeSincePrevious,
-  movementLine,
-} from "./position-history";
+import { changeSincePrevious, movementLine } from "./position-history";
 
 function HistoryTooltip({
   active,
   label,
   data,
   changes,
+  missedDays,
+  partialDays,
 }: {
   active?: boolean;
   label?: string | number;
   data: RankingChartData;
   changes: Map<string, ChangeField[]>;
+  missedDays: ReadonlySet<string>;
+  partialDays: ReadonlySet<string>;
 }) {
   if (!active || label === undefined) return null;
   const day = String(label);
@@ -89,18 +91,27 @@ function HistoryTooltip({
         },
       ]}
       footer={
-        movement || changed ? (
-          <div className="grid gap-0.5 text-muted-foreground">
-            {movement ? (
-              <span>{movementLine(movement.places, movement.day)}</span>
-            ) : null}
-            {changed ? (
-              <span>{changedFieldsLabel(changed)} changed</span>
-            ) : null}
-          </div>
-        ) : null
+        <HistoryNotes
+          lines={[
+            movement ? movementLine(movement.places, movement.day) : null,
+            changed ? `${changedFieldsLabel(changed)} changed` : null,
+            dailyRunNote(day, missedDays, partialDays),
+          ]}
+        />
       }
     />
+  );
+}
+
+function HistoryNotes({ lines }: { lines: (string | null)[] }) {
+  const shown = lines.filter((line): line is string => line !== null);
+  if (shown.length === 0) return null;
+  return (
+    <div className="grid gap-0.5 text-muted-foreground">
+      {shown.map((line) => (
+        <span key={line}>{line}</span>
+      ))}
+    </div>
   );
 }
 
@@ -109,6 +120,8 @@ export function PositionHistoryChart({
   line,
   best,
   changes,
+  missedDays,
+  partialDays,
   label,
   busy,
   chartRef,
@@ -117,6 +130,8 @@ export function PositionHistoryChart({
   line: boolean;
   best: number | null;
   changes: Map<string, ChangeField[]>;
+  missedDays: ReadonlySet<string>;
+  partialDays: ReadonlySet<string>;
   label: string;
   busy: boolean;
   chartRef?: Ref<HTMLDivElement>;
@@ -165,7 +180,14 @@ export function PositionHistoryChart({
         ) : null}
         <ChartTooltip
           filterNull={false}
-          content={<HistoryTooltip data={data} changes={changes} />}
+          content={
+            <HistoryTooltip
+              data={data}
+              changes={changes}
+              missedDays={missedDays}
+              partialDays={partialDays}
+            />
+          }
         />
         {line ? (
           <Area

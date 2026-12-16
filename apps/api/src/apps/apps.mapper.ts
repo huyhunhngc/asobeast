@@ -1,6 +1,7 @@
 import { App, AppSetup, AppSnapshot, Prisma, Store } from '@prisma/client';
 import {
   AppDetail,
+  AppFolder,
   AppGroupSummary,
   AppListItem,
   AppSetupState,
@@ -25,7 +26,7 @@ import { NormalizedApp } from '../store-providers/types';
 import { listingMarket } from './listing';
 import { listingFactsOf, listingTextsOf } from './listing-facts';
 import { capturedLocalizations } from './market-localizations';
-import { rawWithUnreadSubtitle } from './unread-subtitle';
+import { subtitleIsUnread } from './unread-subtitle';
 
 const STORE_ORDER: Record<App['store'], number> = {
   APP_STORE: 0,
@@ -169,7 +170,22 @@ export function toAppListItem(
     trackedKeywordCount,
     competitorCount,
     groupId: app.groupId,
+    folderId: app.folderId,
     delistedAt: delistedAt(app),
+  };
+}
+
+export function toAppFolder(folder: {
+  id: string;
+  name: string;
+  createdAt: Date;
+  _count?: { apps: number };
+}): AppFolder {
+  return {
+    id: folder.id,
+    name: folder.name,
+    appCount: folder._count?.apps ?? 0,
+    createdAt: folder.createdAt.toISOString(),
   };
 }
 
@@ -217,6 +233,7 @@ export function toAppDetail(
       toCompetitorItem(competitor, competitor.snapshots[0] ?? null),
     ),
     group: group ? toAppGroupSummary(group) : null,
+    folderId: app.folderId,
     ...(localization ? { localization } : {}),
     ...(app.defaultLocalization &&
     isAppStoreLocalization(app.defaultLocalization)
@@ -243,6 +260,7 @@ export function toSnapshotData(
     localization,
     title: normalized.title,
     subtitle: normalized.subtitle,
+    subtitleUnread: subtitleIsUnread(normalized),
     summary: normalized.summary,
     description: normalized.description,
     ratingAvg: normalized.ratingAvg,
@@ -252,7 +270,7 @@ export function toSnapshotData(
     version: normalized.version,
     releasedAt: normalized.releasedAt,
     storeUpdatedAt: normalized.storeUpdatedAt,
-    raw: rawWithUnreadSubtitle(normalized),
+    raw: normalized.raw,
     ...(starCounts ? { ratingHistogram: starCounts } : {}),
   };
 }

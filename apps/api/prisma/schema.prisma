@@ -44,6 +44,7 @@ model Workspace {
   name                          String                  @default("Default")
   apps                          App[]
   appGroups                     AppGroup[]
+  appFolders                    AppFolder[]
   webhooks                      Webhook[]
   emailAlerts                   EmailAlert[]
   alertEvents                   AlertEvent[]
@@ -127,6 +128,9 @@ model User {
   sessionVersion        Int               @default(0)
   termsAcceptedAt       DateTime?
   termsVersion          String?
+  locale                String?
+  timeZone              String?
+  clockFormat           String?
   tokens                ApiToken[]
   sessions              Session[]
   actionEvents          ActionEvent[]
@@ -228,6 +232,19 @@ model AppGroup {
   @@index([workspaceId])
 }
 
+model AppFolder {
+  id          String    @id @default(cuid())
+  workspaceId String
+  workspace   Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  name        String
+  apps        App[]
+  createdAt   DateTime  @default(now())
+
+  @@unique([workspaceId, name])
+  @@unique([id, workspaceId])
+  @@index([workspaceId])
+}
+
 model App {
   id                     String                  @id @default(cuid())
   workspaceId            String
@@ -246,6 +263,8 @@ model App {
   competitors            App[]                   @relation("AppCompetitors")
   groupId                String?
   group                  AppGroup?               @relation(fields: [groupId, workspaceId], references: [id, workspaceId], onDelete: NoAction)
+  folderId               String?
+  folder                 AppFolder?              @relation(fields: [folderId, workspaceId], references: [id, workspaceId], onDelete: NoAction)
   snapshots              AppSnapshot[]
   tracked                TrackedKeyword[]
   keywordFields          KeywordField[]
@@ -260,6 +279,7 @@ model App {
   replyGuidelines        String?
   reviewLanguages        String[]                @default([])
   autoTrackRanked        Boolean                 @default(false)
+  importPending          Boolean                 @default(false)
   suggestProbes          SuggestProbe[]
   auditInsight           AuditInsight?
   appSetup               AppSetup?
@@ -284,9 +304,9 @@ model App {
 }
 
 model KeywordFieldSync {
-  appId       String
-  workspaceId String
-  app         App       @relation(fields: [appId, workspaceId], references: [id, workspaceId], onDelete: Cascade)
+  appId                   String
+  workspaceId             String
+  app                     App       @relation(fields: [appId, workspaceId], references: [id, workspaceId], onDelete: Cascade)
   version                 String?
   syncedAt                DateTime?
   lastError               String?
@@ -312,6 +332,13 @@ model FeaturingSync {
   nominationsError     String?
   promoError           String?
   readAt               DateTime?
+  eventsNextStart      DateTime?
+  eventsNextEnd        DateTime?
+  lastEventEnd         DateTime?
+  eventsInReview       Int       @default(0)
+  eventsDraft          Int       @default(0)
+  eventsError          String?
+  eventsReadAt         DateTime?
 
   @@id([appId, workspaceId])
   @@index([workspaceId])
@@ -325,6 +352,7 @@ model AppSnapshot {
   localization    String?
   title           String
   subtitle        String?
+  subtitleUnread  Boolean              @default(false)
   summary         String?
   description     String
   ratingAvg       Float?
@@ -637,22 +665,97 @@ model ChartFollow {
 }
 
 model SerpEntry {
-  keywordId        String
-  keyword          Keyword  @relation(fields: [keywordId], references: [id], onDelete: Cascade)
-  date             DateTime @db.Date
-  position         Int
-  storeAppId       String
-  title            String
-  developer        String?
-  iconUrl          String?
-  ratingAvg        Float?
-  ratingCount      Int?
-  shortDescription String?
-  createdAt        DateTime @default(now())
+  keywordId   String
+  keyword     Keyword  @relation(fields: [keywordId], references: [id], onDelete: Cascade)
+  date        DateTime @db.Date
+  position    Int
+  storeAppId  String
+  title       String
+  developer   String?
+  iconUrl     String?
+  ratingAvg   Float?
+  ratingCount Int?
+  createdAt   DateTime @default(now())
 
   @@id([keywordId, date, position])
   @@index([storeAppId, date])
   @@index([keywordId, date])
+  @@index([date, position])
+}
+
+model PlayShortDescription {
+  storeAppId String
+  country    String
+  day        DateTime @db.Date
+  text       String
+  createdAt  DateTime @default(now())
+
+  @@id([storeAppId, country, day])
+  @@index([day])
+}
+
+model StoreIndexDay {
+  store                  Store
+  country                String
+  day                    DateTime @db.Date
+  method                 String
+  source                 String
+  value                  Float?
+  shareAbove80           Float?
+  leadingAppShare        Float?
+  valueWithoutLeadingApp Float?
+  sourceShift            Float?
+  meanDistance           Float?
+  medianGapHours         Float?
+  expected               Int
+  checked                Int
+  scored                 Int
+  shortLists             Int
+  baselined              Int
+  inherited              Int
+  skipped                String?
+  computedAt             DateTime @default(now())
+
+  @@id([store, country, day, method])
+}
+
+model DailyRun {
+  date        DateTime  @id @db.Date
+  claimedBy   String
+  startedAt   DateTime
+  fannedOutAt DateTime?
+  completedAt DateTime?
+}
+
+model SearchSourceEpoch {
+  store       Store
+  source      String
+  firstSeenAt DateTime
+
+  @@id([store, firstSeenAt])
+}
+
+model ShelfEntry {
+  store            Store
+  hostStoreAppId   String
+  country          String
+  date             DateTime @db.Date
+  position         Int
+  listedStoreAppId String
+
+  @@id([store, hostStoreAppId, country, date, position])
+  @@index([store, listedStoreAppId, country, date])
+}
+
+model ShelfRead {
+  store          Store
+  hostStoreAppId String
+  country        String
+  date           DateTime @db.Date
+  size           Int
+  capturedAt     DateTime
+
+  @@id([store, hostStoreAppId, country, date])
 }
 
 model ChangeEvent {
@@ -936,6 +1039,7 @@ model ActionItem {
   snoozedUntil   DateTime?
   closedAt       DateTime?
   verifiedAt     DateTime?
+  missedSince    DateTime?
   reopenCount    Int           @default(0)
   note           String?
   aiExplanation  String?
@@ -1037,6 +1141,7 @@ model StoreReportRequest {
   lastProcessingDate         DateTime?             @db.Date
   detailedReportId           String?
   detailedLastProcessingDate DateTime?             @db.Date
+  spikesJudgedThrough        DateTime?             @db.Date
   createdAt                  DateTime              @default(now())
   updatedAt                  DateTime              @updatedAt
   instances                  StoreReportInstance[]

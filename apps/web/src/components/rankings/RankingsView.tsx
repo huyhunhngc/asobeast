@@ -17,16 +17,14 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
-import { Tabs, TabsList, TabsOption } from "@/components/ui/tabs";
 import {
   annotationsOptions,
   appDetailOptions,
-  changesOptions,
   keywordsOptions,
   rankingsOptions,
 } from "@/lib/queries";
 import { survivingNeighbour, useFocusAfterCommit } from "@/lib/focus-handoff";
-import { formatDate } from "@/lib/format";
+import { formatDay } from "@/lib/format";
 import {
   presetDays,
   presetToRange,
@@ -34,6 +32,7 @@ import {
   WIDEST_RANGE,
   type RangePreset,
 } from "@/lib/ranges";
+import { CompetitorReleasesToggle } from "@/components/charts/CompetitorReleases";
 import { ChartImageButtons } from "@/components/charts/ChartImageButtons";
 import { ShareCardDialog } from "@/components/charts/share-card/ShareCardDialog";
 import { rankingsHeadline } from "@/lib/chart-image/share-card/headline";
@@ -41,7 +40,6 @@ import {
   countryParser,
   keywordIdsParser,
   rangeParser,
-  RANKINGS_VIEWS,
   rankingsViewParser,
   type RankingsView as RankingsViewName,
 } from "@/lib/search-params";
@@ -62,19 +60,16 @@ import {
   NoPositionsYet,
 } from "@/components/charts/RankingStates";
 import { KeywordPicker, KEYWORD_PICKER_ID } from "./KeywordPicker";
+import { PositionsChart } from "./PositionsChart";
 import { PositionsByDay, RankTierKey } from "./PositionsByDay";
+import { PositionsViewTabs } from "./PositionsViewTabs";
 import { RankingsPanelSkeleton } from "./skeletons";
 import { RangePicker } from "./RangePicker";
-import { RankingKey } from "./RankingKey";
-import { chartMarks, RankingChart } from "@/components/charts/RankingChart";
+import { CompareControls } from "./compare/CompareControls";
+import { ComparePanel } from "./compare/ComparePanel";
 import { selectionForMarket } from "./selection";
 import { lastCheckedDay, seriesStats, type SeriesStats } from "./series-stats";
 import { seriesRemoveId, SeriesStatsTable } from "./SeriesStatsTable";
-
-const VIEW_LABELS: Record<RankingsViewName, string> = {
-  chart: "Chart",
-  days: "By day",
-};
 
 function checkFacts(
   stats: readonly SeriesStats[],
@@ -84,7 +79,7 @@ function checkFacts(
   const depths = stats.flatMap((row) => (row.latest ? [row.latest.depth] : []));
   const facts = [
     ...(depths.length > 0 ? [`Checked to depth ${Math.max(...depths)}`] : []),
-    ...(through === null ? [] : [`last check ${formatDate(through)}`]),
+    ...(through === null ? [] : [`last check ${formatDay(through)}`]),
     ...(totalSeries > MAX_SERIES
       ? [`showing ${MAX_SERIES} of ${totalSeries} keywords`]
       : []),
@@ -103,6 +98,8 @@ export function RankingsView({ id }: { id: string }) {
     ? tracked.filter((item) => item.country === country)
     : tracked;
   const effective = selectionForMarket(scoped, selected);
+  const market = country || undefined;
+  const comparing = view === "compare";
 
   return (
     <Card>
@@ -115,46 +112,47 @@ export function RankingsView({ id }: { id: string }) {
         <CardAction
           className={`${PANEL_ACTION} flex flex-wrap items-center gap-2`}
         >
-          <KeywordPicker
-            tracked={scoped}
-            value={effective}
-            onChange={setSelected}
-          />
-          <Tabs
+          {comparing ? null : (
+            <KeywordPicker
+              tracked={scoped}
+              value={effective}
+              onChange={setSelected}
+            />
+          )}
+          <PositionsViewTabs
             value={view}
-            onValueChange={(next) =>
-              void setView(rankingsViewParser.parse(next))
-            }
-          >
-            <TabsList aria-label="Positions view" className="print:hidden">
-              {RANKINGS_VIEWS.map((value) => (
-                <TabsOption key={value} value={value}>
-                  {VIEW_LABELS[value]}
-                </TabsOption>
-              ))}
-            </TabsList>
-          </Tabs>
-          <RangePicker
-            presets={RANGE_PRESETS}
-            value={range}
-            onChange={setRange}
-            label="Date range"
+            onChange={(next) => void setView(next)}
           />
+          {view === "chart" ? <CompetitorReleasesToggle id={id} /> : null}
+          {comparing ? (
+            <CompareControls id={id} country={market} />
+          ) : (
+            <RangePicker
+              presets={RANGE_PRESETS}
+              value={range}
+              onChange={setRange}
+              label="Date range"
+            />
+          )}
         </CardAction>
       </CardHeader>
-      <Suspense fallback={<RankingsPanelSkeleton />}>
-        <RankingsPanel
-          id={id}
-          country={country || undefined}
-          tracked={tracked}
-          scoped={scoped}
-          effective={effective}
-          range={range}
-          view={view}
-          onWiden={() => void setRange(WIDEST_RANGE)}
-          onSelect={(next) => void setSelected(next)}
-        />
-      </Suspense>
+      {comparing ? (
+        <ComparePanel id={id} country={market} />
+      ) : (
+        <Suspense fallback={<RankingsPanelSkeleton />}>
+          <RankingsPanel
+            id={id}
+            country={market}
+            tracked={tracked}
+            scoped={scoped}
+            effective={effective}
+            range={range}
+            view={view}
+            onWiden={() => void setRange(WIDEST_RANGE)}
+            onSelect={(next) => void setSelected(next)}
+          />
+        </Suspense>
+      )}
     </Card>
   );
 }
@@ -187,17 +185,11 @@ function RankingsPanel({
     rankingsOptions(id, { ...bounds, keywordIds: effective }),
   );
   const { data: detail } = useSuspenseQuery(appDetailOptions(id));
-  const { data: changes } = useQuery(
-    changesOptions(id, presetDays(range), country),
-  );
   const { data: annotations } = useQuery(annotationsOptions(id));
   const shownSeries = data.series.slice(0, MAX_SERIES);
   const inScope = annotationsInMarkets(annotations?.annotations ?? [], [
     ...new Set(shownSeries.map((item) => item.country)),
   ]);
-  const changeDates = (changes?.events ?? [])
-    .filter((event) => !event.isCompetitor)
-    .map((event) => event.capturedAt.slice(0, 10));
 
   const chart = buildRankingChart(data.series, bounds.to);
   const through = lastCheckedDay(shownSeries);
@@ -254,7 +246,6 @@ function RankingsPanel({
         stats={stats}
         range={range}
         view={view}
-        changeDates={changeDates}
         annotations={inScope}
         chartRef={chartRef}
         onWiden={onWiden}
@@ -301,7 +292,6 @@ function RankingsBody({
   stats,
   range,
   view,
-  changeDates,
   annotations,
   chartRef,
   onWiden,
@@ -316,7 +306,6 @@ function RankingsBody({
   stats: readonly SeriesStats[];
   range: RangePreset;
   view: RankingsViewName;
-  changeDates: string[];
   annotations: AppAnnotationItem[];
   chartRef: RefObject<HTMLDivElement | null>;
   onWiden: () => void;
@@ -379,22 +368,17 @@ function RankingsBody({
       </>
     );
   }
-  const marks = chartMarks(chart, changeDates, annotations);
   return (
     <>
-      <CardContent className="flex flex-col gap-2">
-        <RankingKey
-          changes={marks.changes.length > 0}
-          annotations={marks.annotations.length > 0}
-        />
-        <RankingChart
-          chartRef={chartRef}
-          data={chart}
-          changeDates={changeDates}
-          annotations={annotations}
-          ownKey
-        />
-      </CardContent>
+      <PositionsChart
+        id={id}
+        country={country}
+        days={presetDays(range)}
+        range={presetToRange(range)}
+        chart={chart}
+        annotations={annotations}
+        chartRef={chartRef}
+      />
       {key}
     </>
   );

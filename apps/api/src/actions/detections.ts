@@ -1,0 +1,102 @@
+import { ActionRule } from '@asobeast/shared';
+import { ActionContext } from './action-context';
+import { actionFingerprint } from './action-fingerprint';
+import { NO_TERMS, scoreImpact } from './action-impact';
+import { ACTION_DETECTORS, DetectedAction } from './action-rule';
+import { ScoredDetection } from './action-writes';
+import { listingLostIn } from './listing-loss';
+import { searchChangeInWindow } from './search-change-hold';
+import { unreadListingIn } from './unread-listing';
+
+const heldWhileUnjudged = (
+  context: ActionContext,
+  detection: DetectedAction,
+  now: Date,
+): DetectedAction =>
+  listingLostIn(context, detection) ||
+  unreadListingIn(context, detection) ||
+  searchChangeInWindow(context, detection, now)
+    ? { ...detection, withheld: true, terms: NO_TERMS }
+    : detection;
+
+export type EvaluatedRules = ReadonlyMap<ActionRule, ReadonlySet<string>>;
+
+export const wasEvaluated = (
+  evaluated: EvaluatedRules,
+  rule: ActionRule,
+  appId: string,
+): boolean => evaluated.get(rule)?.has(appId) ?? false;
+
+export function runDetectors(
+  context: ActionContext,
+  now: Date,
+  onRuleError: (rule: ActionRule, error: unknown, appId: string) => void,
+): { detections: DetectedAction[]; evaluated: EvaluatedRules } {
+  const detections: DetectedAction[] = [];
+  const evaluated = new Map<ActionRule, Set<string>>();
+
+  for (const detector of ACTION_DETECTORS) {
+    const appIds = new Set<string>();
+    for (const app of context.apps) {
+      try {
+        detections.push(
+          ...detector
+            .detect({ ...context, apps: [app] }, now)
+            .map((detection) => heldWhileUnjudged(context, detection, now)),
+        );
+        appIds.add(app.id);
+      } catch (error) {
+        onRuleError(detector.rule, error, app.id);
+      }
+    }
+    evaluated.set(detector.rule, appIds);
+  }
+  return { detections, evaluated };
+}
+
+export function scoreDetection(detection: DetectedAction): ScoredDetection {
+  const { impact, priority } = scoreImpact(detection.rule, detection.terms);
+  return {
+    ...detection,
+    impact,
+    priority,
+    fingerprint: actionFingerprint({
+      rule: detection.rule,
+      appId: detection.appId,
+      store: detection.store,
+      country: detection.country,
+      keywordId: detection.keywordId,
+      discriminator: detection.discriminator,
+    }),
+  };
+}
+
+export interface DedupedDetections {
+  kept: ScoredDetection[];
+  dropped: number;
+}
+
+const isLive = (detection: ScoredDetection): boolean =>
+  detection.withheld !== true;
+
+const beats = (
+  candidate: ScoredDetection,
+  current: ScoredDetection,
+): boolean =>
+  isLive(candidate) !== isLive(current)
+    ? isLive(candidate)
+    : candidate.impact > current.impact;
+
+export function dedupeByFingerprint(
+  scored: readonly ScoredDetection[],
+): DedupedDetections {
+  const byFingerprint = new Map<string, ScoredDetection>();
+  for (const detection of scored) {
+    const current = byFingerprint.get(detection.fingerprint);
+    if (!current || beats(detection, current)) {
+      byFingerprint.set(detection.fingerprint, detection);
+    }
+  }
+  const kept = [...byFingerprint.values()];
+  return { kept, dropped: scored.length - kept.length };
+}

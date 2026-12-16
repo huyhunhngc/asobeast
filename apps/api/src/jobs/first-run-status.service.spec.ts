@@ -20,6 +20,7 @@ interface Fixture {
   ratingCount: number | null;
   tracked: number;
   ranked: number;
+  rankedEarlier: number;
   scored: number;
   reviewed: number;
   captureDays: number;
@@ -36,6 +37,7 @@ const DEFAULTS: Fixture = {
   ratingCount: 120,
   tracked: 15,
   ranked: 0,
+  rankedEarlier: 0,
   scored: 0,
   reviewed: 0,
   captureDays: 0,
@@ -48,6 +50,10 @@ const DEFAULTS: Fixture = {
 
 function serviceWith(overrides: Partial<Fixture> = {}) {
   const fixture = { ...DEFAULTS, ...overrides };
+  const keywordIds = Array.from(
+    { length: fixture.tracked },
+    (_, index) => `kw_${index}`,
+  );
   const prisma = {
     app: {
       findFirst: jest.fn().mockResolvedValue(
@@ -63,14 +69,32 @@ function serviceWith(overrides: Partial<Fixture> = {}) {
           : null,
       ),
     },
-    trackedKeyword: { count: jest.fn().mockResolvedValue(fixture.tracked) },
-    review: { count: jest.fn().mockResolvedValue(fixture.reviewed) },
-    $queryRaw: jest
-      .fn()
-      .mockResolvedValueOnce([
-        { keywords: fixture.ranked, days: fixture.captureDays },
-      ])
-      .mockResolvedValueOnce([{ ready: fixture.scored }]),
+    trackedKeyword: {
+      findMany: jest
+        .fn()
+        .mockResolvedValue(keywordIds.map((keywordId) => ({ keywordId }))),
+    },
+    review: {
+      findFirst: jest
+        .fn()
+        .mockResolvedValue(fixture.reviewed > 0 ? { id: 'review_1' } : null),
+    },
+    $queryRaw: jest.fn((strings: TemplateStringsArray) => {
+      const statement = strings.join(' ');
+      if (statement.includes('"KeywordMetric"')) {
+        return Promise.resolve([{ ready: fixture.scored }]);
+      }
+      return Promise.resolve(
+        statement.includes('recent')
+          ? [
+              {
+                keywordIds: keywordIds.slice(0, fixture.ranked),
+                days: fixture.captureDays,
+              },
+            ]
+          : [{ ready: fixture.rankedEarlier }],
+      );
+    }),
   };
   const config = {
     get: (key: 'CRON_DAILY' | 'CRON_SCORING') =>
@@ -231,6 +255,19 @@ describe('FirstRunStatusService', () => {
     });
   });
 
+  it('counts a keyword last ranked before the newest checks', async () => {
+    const status = await serviceWith({ ranked: 12, rankedEarlier: 2 }).forApp(
+      APP_ID,
+      NOW,
+    );
+
+    expect(stageOf(status.stages, 'rankings')).toMatchObject({
+      ready: 14,
+      total: 15,
+      complete: false,
+    });
+  });
+
   it('names the next daily run for rankings and the weekly run for scores', async () => {
     const status = await serviceWith().forApp(APP_ID, NOW);
 
@@ -244,7 +281,7 @@ describe('FirstRunStatusService', () => {
 
   it('refuses to guess a time from a cron it cannot parse', async () => {
     const status = await serviceWith({
-      cronDaily: '*/15 * * * *',
+      cronDaily: 'not a cron',
       cronScoring: '0 4 * * 1-5',
     }).forApp(APP_ID, NOW);
 

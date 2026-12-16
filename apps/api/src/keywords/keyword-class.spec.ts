@@ -1,4 +1,5 @@
-import { SerpFlag } from '@asobeast/shared';
+import { KeywordClass, SerpFlag } from '@asobeast/shared';
+import { SerpLeader } from '../scoring/score-signals';
 import { contentWords } from './brand-words';
 import {
   BrandProfile,
@@ -8,6 +9,7 @@ import {
   brandProfileOf,
   classifyKeyword,
   profileForListing,
+  withTrackedRivalNames,
 } from './keyword-class';
 
 const OWN_LISTING = contentWords(
@@ -93,6 +95,12 @@ describe('the generic search page threshold', () => {
 describe('the competitor names', () => {
   const profileOf = (...competitorTitles: string[]) =>
     brandProfileOf({ title: null, developer: null, competitorTitles });
+
+  it('reads a joined spelling of a competitor name that repeats a word', () => {
+    expect(classOf('blablacar', {}, profileOf('Bla Bla Car: Rides'))).toBe(
+      'competitorBrand',
+    );
+  });
 
   it('never matches a competitor lead longer than a name', () => {
     expect(
@@ -210,7 +218,12 @@ describe('brandProfileOf', () => {
         developer: null,
         competitorTitles: [null, null],
       }),
-    ).toEqual({ own: [], competitors: [], categories: [] });
+    ).toEqual({
+      own: [],
+      competitors: [],
+      categories: [],
+      identity: { appIds: [], developerWords: [] },
+    });
   });
 });
 
@@ -223,9 +236,24 @@ describe('profileForListing', () => {
       }),
     ).toEqual({
       own: forestProfile.own,
-      competitors: [new Set(['todoist'])],
-      categories: [new Set(['focus', 'timer'])],
+      competitors: [['todoist']],
+      categories: [['focus', 'timer']],
+      identity: forestProfile.identity,
     });
+  });
+
+  it('reads a full length description in well under a quarter of a second', () => {
+    const description = Array.from(
+      { length: 800 },
+      (_, index) => `word${index % 97}`,
+    );
+    const started = performance.now();
+    const profile = profileForListing(forestProfile, {
+      words: description,
+      titles: [],
+    });
+    expect(performance.now() - started).toBeLessThan(250);
+    expect(profile.competitors).toEqual(forestProfile.competitors);
   });
 });
 
@@ -293,5 +321,531 @@ describe('a keyword of stopwords only', () => {
 
   it('stays generic without the flag', () => {
     expect(classOf('the app', { serpRelevance: 0.1 })).toBe('generic');
+  });
+});
+
+describe('competitor brands read from the search leaders', () => {
+  const leader = (
+    title: string,
+    developer: string | null = null,
+    storeAppId: string | null = null,
+  ): SerpLeader => ({ title, developer, storeAppId });
+  const profileOf = (
+    title: string,
+    developer: string,
+    storeAppId: string,
+    competitorTitles: string[] = [],
+  ) => brandProfileOf({ title, developer, storeAppId, competitorTitles });
+  const wordscapes = profileOf(
+    'Wordscapes: Word puzzle game',
+    'PeopleFun',
+    'com.peoplefun.wordcross',
+  );
+  const bbva = profileOf('BBVA México', 'BBVA Bancomer, S.A.', '374824226');
+  const ausweis = profileOf(
+    'AusweisApp Bund',
+    'Governikus Service GmbH',
+    '948660805',
+  );
+  const eDevlet = profileOf('e-Devlet', 'T.C. Cumhurbaşkanlığı', '976505454');
+  const BANCO = 'Banco Santander Mexico SA - Mexico';
+  const SANTANDER = [
+    leader('App Santander', BANCO, '498944221'),
+    leader('Santander Nómina', BANCO, '1447292951'),
+    leader('Nu: Haz más con tu dinero', 'NU PAGAMENTOS', '814456780'),
+  ];
+  const ZYNGA = [
+    leader('Classic Words With Friends', 'Zynga'),
+    leader('Words With Friends Word Game', 'Zynga'),
+    leader('Snap Assist for WWF', 'Firecracker Software LLC'),
+  ];
+  const SCRABBLE = [
+    leader('Scrabble® GO – Fun with Words!', 'Scopely'),
+    leader('Classic Words Solo', 'Lulo Apps'),
+    leader('Easy Words - Word Puzzle Games', 'Easybrain'),
+  ];
+  const ELSTER = [
+    leader('MeinELSTER+', 'Bayerisches Landesamt fuer Steuern'),
+    leader('ElsterSecure', 'Bayerisches Landesamt fuer Steuern'),
+    leader('Elster & Steuererklärung Tax', 'Sanzhar Baibolotov'),
+  ];
+  const TURKIYE = [
+    leader('e-Devlet', 'T.C. Cumhurbaşkanlığı', '976505454'),
+    leader(
+      'Türkiye Sigorta Mobil',
+      'Turkiye Hayat ve Emeklilik Anonim Sirketi',
+    ),
+    leader('Türkiye Yaşam Simülasyonu', 'MUSTAFA YOKUS'),
+  ];
+
+  it.each([
+    ['words with friends', 0.38, ZYNGA, wordscapes],
+    ['scrabble', 0.1, SCRABBLE, wordscapes],
+    ['santander', 0.3, SANTANDER, bbva],
+    ['elster', 0.1, ELSTER, ausweis],
+  ])(
+    'reads %s as a competitor brand',
+    (text, serpRelevance, leaders, profile) => {
+      expect(
+        classOf(text, { serpRelevance, leaders, listingWords: [] }, profile),
+      ).toBe('competitorBrand');
+    },
+  );
+
+  it('reads a word two developers lead with as generic', () => {
+    expect(
+      classOf(
+        'türkiye',
+        { serpRelevance: 0.2, leaders: TURKIYE, listingWords: [] },
+        eDevlet,
+      ),
+    ).toBe('generic');
+  });
+
+  it('keeps a name one developer holds a brand however relevant the search reads', () => {
+    expect(
+      classOf(
+        'elster',
+        { serpRelevance: 0.9, leaders: ELSTER, listingWords: [] },
+        ausweis,
+      ),
+    ).toBe('competitorBrand');
+  });
+
+  it('keeps an exact name one other developer imitates a brand however relevant', () => {
+    const kuaishou = [
+      leader('快手', 'Beijing Kwai Technology Co., Ltd.'),
+      leader('快手极速版', '华艺汇龙'),
+      leader('抖音', 'Beijing Douyin Technology Co., Ltd.'),
+    ];
+    const profile = profileOf('QQ', 'Tencent', '444934666');
+    expect(
+      classOf(
+        '快手',
+        { serpRelevance: 0.6, leaders: kuaishou, listingWords: [] },
+        profile,
+      ),
+    ).toBe('competitorBrand');
+  });
+
+  it('lets the relevance overrule a name several developers share as a family', () => {
+    const family = [
+      leader('App Santander', 'Banco Santander Mexico SA'),
+      leader('Santander España', 'Banco Santander'),
+      leader('Santander Consumer', 'Santander Consumer USA Inc.'),
+    ];
+    expect(
+      classOf(
+        'santander',
+        { serpRelevance: 0.2, leaders: family, listingWords: [] },
+        ausweis,
+      ),
+    ).toBe('competitorBrand');
+    expect(
+      classOf(
+        'santander',
+        { serpRelevance: 0.9, leaders: family, listingWords: [] },
+        ausweis,
+      ),
+    ).toBe('generic');
+  });
+
+  it("classes a sister app's name as an own brand", () => {
+    const vipps = profileOf('Vipps', 'Vipps MobilePay AS', '984380185');
+    const leaders = [
+      leader('MobilePay', 'Vipps MobilePay AS'),
+      leader('Get paid - by Vipps MobilePay', 'Vipps MobilePay AS'),
+      leader('Vipps', 'Vipps MobilePay AS', '984380185'),
+      leader('Mobily Pay', 'Etihad Digital Financial Company'),
+    ];
+    expect(
+      classOf(
+        'mobilepay',
+        { serpRelevance: 0.2, leaders, listingWords: [] },
+        vipps,
+      ),
+    ).toBe('ownBrand');
+    expect(
+      classOf(
+        'mobilepay',
+        { serpRelevance: 0.6, leaders, listingWords: [] },
+        vipps,
+      ),
+    ).toBe('generic');
+    expect(
+      classOf(
+        'vipps',
+        { serpRelevance: 0.2, leaders, listingWords: [] },
+        vipps,
+      ),
+    ).toBe('ownBrand');
+  });
+
+  it('reads the own name before the leaders', () => {
+    const santander = profileOf('Santander', BANCO, '498944221');
+    expect(
+      classOf(
+        'santander',
+        { serpRelevance: 0.3, leaders: SANTANDER, listingWords: [] },
+        santander,
+      ),
+    ).toBe('ownBrand');
+  });
+
+  it('reads a category name before the leaders', () => {
+    const shared = brandProfileOf({
+      title: null,
+      developer: null,
+      competitorTitles: ['Focus Timer: x', 'Focus Timer: y'],
+    });
+    expect(
+      classOf(
+        'focus timer',
+        {
+          serpRelevance: 0.1,
+          leaders: [leader('Focus Timer Pro', 'Studio A')],
+          listingWords: [],
+        },
+        shared,
+      ),
+    ).toBe('generic');
+  });
+
+  it('answers as before without leaders', () => {
+    expect(classOf('focus timer', { listingWords: [] }, eDevlet)).toBe(
+      'generic',
+    );
+    expect(
+      classOf('focus timer', { leaders: [], listingWords: [] }, eDevlet),
+    ).toBe('generic');
+  });
+
+  it('reads a word the own title carries as no rival brand', () => {
+    const focusFlow = profileOf('Focus Flow Timer', 'Own Studio', 'own');
+    expect(
+      classOf(
+        'focus flow',
+        {
+          serpRelevance: 0.2,
+          leaders: [
+            leader('Focus Flow: Study Timer', 'Rival Studio'),
+            leader('Deep Work', 'Studio B'),
+            leader('Pomodoro', 'Studio C'),
+            leader('Focus Flow Timer', 'Own Studio', 'own'),
+          ],
+          listingWords: [],
+        },
+        focusFlow,
+      ),
+    ).toBe('generic');
+  });
+
+  it('keeps a flagged search a competitor brand when no leaders are stored', () => {
+    expect(
+      classOf(
+        'spotify',
+        { flags: BRAND, serpRelevance: 0.1, listingWords: [] },
+        eDevlet,
+      ),
+    ).toBe('competitorBrand');
+  });
+
+  it('keeps the brand flag as the last word', () => {
+    expect(
+      classOf(
+        'spotify',
+        {
+          flags: BRAND,
+          serpRelevance: 0.1,
+          leaders: [
+            leader('Spotify: Music', 'Spotify AB'),
+            leader('Spotify Tracker', 'Dev X'),
+          ],
+          listingWords: [],
+        },
+        eDevlet,
+      ),
+    ).toBe('competitorBrand');
+  });
+
+  it('keeps the known misses generic', () => {
+    expect(
+      classOf(
+        'mhrs',
+        {
+          serpRelevance: 0.1,
+          leaders: [leader('CDAS'), leader('e-Nabız'), leader('Instagram')],
+          listingWords: [],
+        },
+        eDevlet,
+      ),
+    ).toBe('generic');
+    expect(
+      classOf(
+        'ptt',
+        {
+          serpRelevance: 0.4,
+          leaders: [
+            leader('Mo PTT', 'Dev A'),
+            leader('nPTT - 沒帳號也可以當鄉民', 'Dev B'),
+            leader('JPTT', 'Dev C'),
+          ],
+          listingWords: [],
+        },
+        eDevlet,
+      ),
+    ).toBe('generic');
+  });
+});
+
+describe('joined and spaced names', () => {
+  const ownProfile = (title: string | null, storeAppId: string | null = null) =>
+    brandProfileOf({
+      title,
+      developer: null,
+      storeAppId,
+      competitorTitles: [],
+    });
+  const rivalProfile = (...competitorTitles: string[]) =>
+    brandProfileOf({ title: null, developer: null, competitorTitles });
+  const eDevlet = brandProfileOf({
+    title: 'e-Devlet',
+    developer: 'T.C. CUMHURBAŞKANLIĞI SİBER GÜVENLİK BAŞKANLIĞI',
+    competitorTitles: [],
+  });
+  const LEBONCOIN = [
+    { title: 'leboncoin', developer: 'LBC France', storeAppId: '484115113' },
+  ];
+
+  it.each(['edevlet', 'e devlet', 'edevlet giris'])(
+    'reads %s as the own name e-Devlet',
+    (text) => {
+      expect(classOf(text, { listingWords: [] }, eDevlet)).toBe('ownBrand');
+    },
+  );
+
+  it('keeps a single word of the name generic', () => {
+    expect(classOf('devlet', { listingWords: [] }, eDevlet)).toBe('generic');
+  });
+
+  it.each(['le bon coin', 'le bon coin annonces'])(
+    'reads %s as the own name leboncoin',
+    (text) => {
+      expect(classOf(text, { listingWords: [] }, ownProfile('leboncoin'))).toBe(
+        'ownBrand',
+      );
+    },
+  );
+
+  it('reads a flagged search the own app leads as the own brand', () => {
+    const flagged = {
+      flags: BRAND,
+      serpRelevance: 0.1,
+      leaders: LEBONCOIN,
+      listingWords: [],
+    };
+    expect(classOf('le bon coin', flagged, ownProfile(null, '484115113'))).toBe(
+      'ownBrand',
+    );
+    expect(classOf('le bon coin', flagged, ownProfile(null, '999'))).toBe(
+      'competitorBrand',
+    );
+  });
+
+  it('reads a joined keyword as a spaced own name', () => {
+    expect(
+      classOf(
+        'leboncoin',
+        { listingWords: [] },
+        ownProfile('Le Bon Coin: Annonces'),
+      ),
+    ).toBe('ownBrand');
+  });
+
+  it('reads joined and spaced competitor names', () => {
+    expect(
+      classOf('geo guessr', { listingWords: [] }, rivalProfile('GeoGuessr')),
+    ).toBe('competitorBrand');
+    expect(classOf('wifi', { listingWords: [] }, rivalProfile('Wi-Fi'))).toBe(
+      'competitorBrand',
+    );
+  });
+
+  it('reads a joined category name as generic', () => {
+    expect(
+      classOf(
+        'focustimer',
+        { listingWords: [] },
+        rivalProfile('Focus Timer: x', 'Focus Timer - y'),
+      ),
+    ).toBe('generic');
+  });
+
+  it('joins a name of four letters or more only', () => {
+    expect(classOf('wifi', { listingWords: [] }, ownProfile('Wi-Fi'))).toBe(
+      'ownBrand',
+    );
+    expect(classOf('abc', { listingWords: [] }, ownProfile('A-Bc'))).toBe(
+      'generic',
+    );
+  });
+});
+
+describe('developer names with a dotted legal suffix', () => {
+  const ioProfile = brandProfileOf({
+    title: 'IO',
+    developer: 'PagoPA S.p.A.',
+    storeAppId: 'it.pagopa.io.app',
+    competitorTitles: [],
+  });
+  const leader = (title: string, developer: string): SerpLeader => ({
+    title,
+    developer,
+    storeAppId: null,
+  });
+
+  it('reads the developer name of the app as its own brand', () => {
+    expect(classOf('pagopa', { listingWords: [] }, ioProfile)).toBe('ownBrand');
+  });
+
+  it('reads a rival developer name of several words as a competitor brand', () => {
+    const leaders = [
+      leader('BancoPosta', 'Poste Italiane S.p.A.'),
+      leader('Satispay', 'Satispay Europe S.A.'),
+      leader('Weather', 'Meteo S.r.l.'),
+    ];
+    expect(
+      classOf(
+        'poste italiane',
+        { serpRelevance: 0.1, leaders, listingWords: [] },
+        ioProfile,
+      ),
+    ).toBe('competitorBrand');
+  });
+});
+
+describe('withTrackedRivalNames', () => {
+  const detected = (
+    text: string,
+    keywordClass: KeywordClass,
+    country = 'kz',
+  ) => ({
+    text,
+    country,
+    keywordClass,
+    keywordClassSource: 'detected' as const,
+  });
+  const owned = (text: string, keywordClass: KeywordClass) => ({
+    ...detected(text, keywordClass),
+    keywordClassSource: 'owner' as const,
+  });
+  const classesOf = (items: Parameters<typeof withTrackedRivalNames>[0]) =>
+    withTrackedRivalNames(items).map((item) => [
+      item.text,
+      item.keywordClass,
+      item.keywordClassSource,
+    ]);
+
+  it('reads a phrase holding a tracked competitor brand as one', () => {
+    expect(
+      classesOf([
+        detected('halyk', 'competitorBrand'),
+        detected('halyk переводы', 'generic'),
+        detected('переводы', 'generic'),
+      ]),
+    ).toEqual([
+      ['halyk', 'competitorBrand', 'detected'],
+      ['halyk переводы', 'competitorBrand', 'detected'],
+      ['переводы', 'generic', 'detected'],
+    ]);
+  });
+
+  it('reads a brand written joined or apart', () => {
+    expect(
+      classesOf([
+        detected('home bank', 'competitorBrand'),
+        detected('homebank kz', 'generic'),
+      ]),
+    ).toEqual([
+      ['home bank', 'competitorBrand', 'detected'],
+      ['homebank kz', 'competitorBrand', 'detected'],
+    ]);
+  });
+
+  it("follows the owner's class of the shorter keyword", () => {
+    expect(
+      classesOf([
+        owned('halyk', 'competitorBrand'),
+        detected('halyk переводы', 'generic'),
+        owned('kaspi', 'generic'),
+        detected('kaspi переводы', 'generic'),
+      ]),
+    ).toEqual([
+      ['halyk', 'competitorBrand', 'owner'],
+      ['halyk переводы', 'competitorBrand', 'detected'],
+      ['kaspi', 'generic', 'owner'],
+      ['kaspi переводы', 'generic', 'detected'],
+    ]);
+  });
+
+  it("keeps the owner's class and an own brand of the longer keyword", () => {
+    expect(
+      classesOf([
+        detected('halyk', 'competitorBrand'),
+        owned('halyk переводы', 'generic'),
+        detected('kaspi halyk', 'ownBrand'),
+      ]),
+    ).toEqual([
+      ['halyk', 'competitorBrand', 'detected'],
+      ['halyk переводы', 'generic', 'owner'],
+      ['kaspi halyk', 'ownBrand', 'detected'],
+    ]);
+  });
+
+  it('keeps every word of the tracked competitor brand', () => {
+    expect(
+      classesOf([
+        owned('my bank', 'competitorBrand'),
+        detected('bank loans', 'generic'),
+        detected('my bank loans', 'generic'),
+      ]),
+    ).toEqual([
+      ['my bank', 'competitorBrand', 'owner'],
+      ['bank loans', 'generic', 'detected'],
+      ['my bank loans', 'competitorBrand', 'detected'],
+    ]);
+  });
+
+  it('follows an owner brand made of function words but not a detected one', () => {
+    expect(
+      classesOf([
+        owned('about you', 'competitorBrand'),
+        detected('about you fashion', 'generic'),
+        detected('the app', 'competitorBrand'),
+        detected('the app store', 'generic'),
+      ]),
+    ).toEqual([
+      ['about you', 'competitorBrand', 'owner'],
+      ['about you fashion', 'competitorBrand', 'detected'],
+      ['the app', 'competitorBrand', 'detected'],
+      ['the app store', 'generic', 'detected'],
+    ]);
+  });
+
+  it('reads a competitor brand of another market apart', () => {
+    expect(
+      classesOf([
+        detected('halyk', 'competitorBrand', 'ru'),
+        detected('halyk переводы', 'generic'),
+      ]),
+    ).toEqual([
+      ['halyk', 'competitorBrand', 'detected'],
+      ['halyk переводы', 'generic', 'detected'],
+    ]);
+  });
+
+  it('leaves keywords without a class alone', () => {
+    const items = [{ text: 'halyk', country: 'kz' }];
+    expect(withTrackedRivalNames(items)).toEqual(items);
   });
 });

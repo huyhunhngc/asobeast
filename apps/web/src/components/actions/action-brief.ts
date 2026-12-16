@@ -1,3 +1,4 @@
+import type { ClockFormat } from "@asobeast/shared";
 import type {
   ActionEvidence,
   ActionRule,
@@ -5,7 +6,7 @@ import type {
   MetadataField,
 } from "@asobeast/shared";
 import {
-  formatDate,
+  formatDay,
   formatList,
   formatMeasure,
   formatMeasureFixed,
@@ -14,22 +15,43 @@ import {
   pluralize,
 } from "@/lib/format";
 import { METADATA_FIELD_LABELS } from "@/lib/metadata-display";
-import { ACTION_RULE_LABEL, percent } from "./action-copy";
+import { momentPart, phraseText, type MomentPart } from "@/lib/moment-phrase";
+import {
+  ACTION_RULE_LABEL,
+  percent,
+  reportedSince,
+  searchedDepth,
+} from "./action-copy";
 import { changedFields } from "./action-headline";
 
-export type BriefSegment = string | { strong: string };
+export type BriefSegment =
+  string | MomentPart | { strong: string | MomentPart };
 export type BriefPart = BriefSegment[];
 
 const NAMED_ENTRANTS = 2;
 const NAMED_KEYWORDS = 2;
 
-const strong = (value: string): BriefSegment => ({ strong: value });
+const strong = (value: string | MomentPart): BriefSegment => ({
+  strong: value,
+});
 const rank = (position: number): string => `#${formatNumber(position)}`;
 const fieldWords = (fields: readonly MetadataField[]): string =>
   formatList(fields.map((field) => METADATA_FIELD_LABELS[field].toLowerCase()));
 
 function present(parts: Array<BriefPart | null>): BriefPart[] {
   return parts.filter((part): part is BriefPart => part !== null);
+}
+
+function neverRankedPart(checks: number, depth: number | null): BriefPart {
+  return depth === null
+    ? ["Never ranked in ", strong(formatNumber(checks)), " checks"]
+    : [
+        "Never ranked in the top ",
+        strong(formatNumber(depth)),
+        " results the store listed, over ",
+        strong(formatNumber(checks)),
+        " checks",
+      ];
 }
 
 function entrantsPart(entrants: readonly ActionSerpEntrant[]): BriefPart {
@@ -71,7 +93,10 @@ function fellPart(
 type EvidenceOf<R extends ActionRule> = Extract<ActionEvidence, { rule: R }>;
 
 const BRIEFS: {
-  [R in ActionRule]: (evidence: EvidenceOf<R>) => BriefPart[];
+  [R in ActionRule]: (
+    evidence: EvidenceOf<R>,
+    since: string | null,
+  ) => BriefPart[];
 } = {
   "keyword.add_uncovered": (evidence) =>
     present([
@@ -104,11 +129,7 @@ const BRIEFS: {
   "keyword.prune": (evidence) =>
     present([
       evidence.rankedDays === 0
-        ? [
-            "Never ranked in ",
-            strong(formatNumber(evidence.checkedDays)),
-            " checks",
-          ]
+        ? neverRankedPart(evidence.checkedDays, searchedDepth(evidence))
         : [
             "Ranked on ",
             strong(
@@ -125,7 +146,7 @@ const BRIEFS: {
     present([
       fellPart(evidence.visibilityBefore, evidence.visibilityAfter),
       [
-        `your ${changedFields(evidence.fields)} changed on ${formatDate(evidence.changedAt)}`,
+        `your ${changedFields(evidence.fields)} changed on ${formatDay(evidence.changedAt)}`,
       ],
       [`${pluralize(evidence.droppedKeywords.length, "keyword")} fell`],
     ]),
@@ -202,10 +223,14 @@ const BRIEFS: {
       " characters",
     ],
   ],
-  "rank.investigate_unexplained_drop": (evidence) =>
+  "rank.investigate_unexplained_drop": (evidence, since) =>
     present([
       fellPart(evidence.visibilityBefore, evidence.visibilityAfter),
-      [`${evidence.windowDays} days with no change of yours`],
+      [
+        since
+          ? `down since ${formatDay(since)} with no change of yours`
+          : `${evidence.windowDays} days with no change of yours`,
+      ],
       [`${pluralize(evidence.droppedKeywords.length, "keyword")} fell`],
     ]),
   "competitor.investigate_overtake": (evidence) => {
@@ -225,12 +250,13 @@ const BRIEFS: {
       ahead.length === 0 ? null : [`ahead of you on ${formatList(ahead)}`],
     ]);
   },
-  "reviews.investigate_rating_decline": (evidence) =>
+  "reviews.investigate_rating_decline": (evidence, since) =>
     present([
       [
         strong(formatNumber(evidence.recentReviews)),
         ` reviews in ${evidence.recentDays} days`,
       ],
+      since ? [`down since ${formatDay(since)}`] : null,
       evidence.latestVersion === null
         ? null
         : [`latest version ${evidence.latestVersion}`],
@@ -249,18 +275,18 @@ const BRIEFS: {
         : [`reply rate ${percent(evidence.replyRate)}`],
       evidence.oldestUnansweredAt === null
         ? null
-        : [`oldest from ${formatDate(evidence.oldestUnansweredAt)}`],
+        : ["oldest from ", momentPart(evidence.oldestUnansweredAt, "date")],
     ]),
   "listing.ship_update": (evidence) =>
     present([
-      ["Last update ", strong(formatDate(evidence.storeUpdatedAt))],
+      ["Last update ", strong(momentPart(evidence.storeUpdatedAt, "date"))],
       evidence.competitorMedianDays === null
         ? null
         : [
             `competitors update every ${formatMeasure(evidence.competitorMedianDays)} days (median of ${evidence.competitorsCompared})`,
           ],
     ]),
-  "conversion.investigate_drop": (evidence) => {
+  "conversion.investigate_drop": (evidence, since) => {
     const [getsBefore, getsAfter] = formatMeasurePair(
       evidence.getsBefore,
       evidence.getsAfter,
@@ -281,6 +307,7 @@ const BRIEFS: {
         : [
             `conversion ${percent(evidence.conversionBefore)} to ${percent(evidence.conversionAfter)}`,
           ],
+      since ? [`down since ${formatDay(since)}`] : null,
     ]);
   },
   "listing.cpp_underperforms": (evidence) => [
@@ -292,42 +319,46 @@ const BRIEFS: {
   ],
 };
 
-export function actionBrief(evidence: ActionEvidence): BriefPart[] {
+export function actionBrief(
+  evidence: ActionEvidence,
+  seenAt?: string,
+): BriefPart[] {
+  const since = reportedSince(evidence, seenAt);
   switch (evidence.rule) {
     case "keyword.add_uncovered":
-      return BRIEFS[evidence.rule](evidence);
+      return BRIEFS[evidence.rule](evidence, since);
     case "keyword.defend":
-      return BRIEFS[evidence.rule](evidence);
+      return BRIEFS[evidence.rule](evidence, since);
     case "keyword.prune":
-      return BRIEFS[evidence.rule](evidence);
+      return BRIEFS[evidence.rule](evidence, since);
     case "rank.investigate_drop":
-      return BRIEFS[evidence.rule](evidence);
+      return BRIEFS[evidence.rule](evidence, since);
     case "serp.hold_volatile":
-      return BRIEFS[evidence.rule](evidence);
+      return BRIEFS[evidence.rule](evidence, since);
     case "audit.fix_factor":
-      return BRIEFS[evidence.rule](evidence);
+      return BRIEFS[evidence.rule](evidence, since);
     case "reviews.investigate_theme":
-      return BRIEFS[evidence.rule](evidence);
+      return BRIEFS[evidence.rule](evidence, since);
     case "market.improve_country":
-      return BRIEFS[evidence.rule](evidence);
+      return BRIEFS[evidence.rule](evidence, since);
     case "keyword.push_to_top10":
-      return BRIEFS[evidence.rule](evidence);
+      return BRIEFS[evidence.rule](evidence, since);
     case "metadata.fix_lint":
-      return BRIEFS[evidence.rule](evidence);
+      return BRIEFS[evidence.rule](evidence, since);
     case "rank.investigate_unexplained_drop":
-      return BRIEFS[evidence.rule](evidence);
+      return BRIEFS[evidence.rule](evidence, since);
     case "competitor.investigate_overtake":
-      return BRIEFS[evidence.rule](evidence);
+      return BRIEFS[evidence.rule](evidence, since);
     case "reviews.investigate_rating_decline":
-      return BRIEFS[evidence.rule](evidence);
+      return BRIEFS[evidence.rule](evidence, since);
     case "reviews.reply_negative":
-      return BRIEFS[evidence.rule](evidence);
+      return BRIEFS[evidence.rule](evidence, since);
     case "listing.ship_update":
-      return BRIEFS[evidence.rule](evidence);
+      return BRIEFS[evidence.rule](evidence, since);
     case "conversion.investigate_drop":
-      return BRIEFS[evidence.rule](evidence);
+      return BRIEFS[evidence.rule](evidence, since);
     case "listing.cpp_underperforms":
-      return BRIEFS[evidence.rule](evidence);
+      return BRIEFS[evidence.rule](evidence, since);
     default: {
       const never: never = evidence;
       return never;
@@ -335,14 +366,15 @@ export function actionBrief(evidence: ActionEvidence): BriefPart[] {
   }
 }
 
-export function briefText(parts: readonly BriefPart[]): string {
+const segmentText = (segment: BriefSegment): string | MomentPart =>
+  typeof segment === "object" && "strong" in segment ? segment.strong : segment;
+
+export function briefText(
+  parts: readonly BriefPart[],
+  zone: string,
+  clock: ClockFormat,
+): string {
   return parts
-    .map((part) =>
-      part
-        .map((segment) =>
-          typeof segment === "string" ? segment : segment.strong,
-        )
-        .join(""),
-    )
+    .map((part) => phraseText(part.map(segmentText), zone, clock))
     .join(" · ");
 }

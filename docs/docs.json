@@ -127,6 +127,7 @@
             "pages": [
               "concepts/architecture",
               "concepts/data-model",
+              "concepts/app-folders",
               "concepts/stores",
               "concepts/countries",
               "concepts/positions",
@@ -292,7 +293,8 @@
   },
   "footer": {
     "socials": {
-      "github": "https://github.com/AsoBeast/asobeast"
+      "github": "https://github.com/AsoBeast/asobeast",
+      "discord": "https://asobeast.com/discord"
     },
     "links": [
       {

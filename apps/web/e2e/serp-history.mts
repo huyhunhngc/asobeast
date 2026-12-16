@@ -38,6 +38,7 @@ interface Seed {
   previous?: number | null;
   movement?: ChartMovement;
   shortDescription?: string;
+  shortDescriptionSeenOn?: string;
 }
 
 const fold = (text: string) =>
@@ -154,6 +155,9 @@ function entryOf(
           shortDescription: seed.shortDescription,
           shortDescriptionSegments: segmentsOf(seed.shortDescription, words),
         }),
+    ...(seed.shortDescriptionSeenOn === undefined
+      ? {}
+      : { shortDescriptionSeenOn: seed.shortDescriptionSeenOn }),
     previous,
     delta,
     movement: compared ? (seed.movement ?? movementOf(delta)) : "none",
@@ -349,13 +353,33 @@ const singleDay = (
 ];
 
 const PLAY_LISTINGS: Record<number, Partial<Seed>> = {
-  1: { shortDescription: "Pomodoro timer for study sessions" },
-  2: { shortDescription: "Stay on track with a pomodoro timer" },
-  3: { title: "Pomodoro Clock 3", shortDescription: "A timer for deep work" },
+  2: {
+    appId: "app-gp",
+    shortDescription: "Stay on track with a pomodoro timer",
+  },
+  3: {
+    title: "Pomodoro Clock 3",
+    appId: "comp-gp-3",
+    isCompetitor: true,
+    shortDescription: "A timer for deep work",
+  },
+  4: {
+    appId: "comp-gp-4",
+    isCompetitor: true,
+    shortDescription: "Pomodoro timer for study sessions",
+  },
   5: {
     appId: "comp-gp-5",
     isCompetitor: true,
     shortDescription: "Habit tracker with daily goals",
+  },
+  8: {
+    shortDescription: "Pomodoro timer with focus music",
+    shortDescriptionSeenOn: YESTERDAY,
+  },
+  9: {
+    shortDescription: "Plan tasks and calendars",
+    shortDescriptionSeenOn: YESTERDAY,
   },
 };
 
@@ -405,11 +429,13 @@ export const SERP_HISTORY: Record<string, SerpSnapshot[]> = {
   ],
 };
 
+export const SERP_STALE_DAY = utcDaysAgo(3);
+
 export const SERP_STALE_HISTORY: Record<string, SerpSnapshot[]> = {
   "kw-4": singleDay(
     "kw-4",
     "productivity app",
-    utcDaysAgo(3),
+    SERP_STALE_DAY,
     filler(101, 150, "Productivity App"),
   ),
 };

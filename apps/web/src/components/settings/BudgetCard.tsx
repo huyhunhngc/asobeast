@@ -16,6 +16,7 @@ import { BudgetSplit } from "./BudgetSplit";
 import { discoveryNote } from "./discovery-note";
 import { localizationsNote, marketListingsNote } from "./market-listings-note";
 import { PanelSubhead } from "./PanelSubhead";
+import { PhraseText } from "@/components/layout/LocalTime";
 import { PanelBody, SettingsPanel } from "./SettingsPanel";
 import { StateWord } from "./StateWord";
 
@@ -41,7 +42,13 @@ export function BudgetCard() {
           {`${utilizationStatus(budget.utilization)} · ${utilizationPercent(budget.utilization)}%`}
         </StateWord>
       }
-      footer={completion ? <p className="numeric">{completion}</p> : null}
+      footer={
+        completion ? (
+          <p className="numeric">
+            <PhraseText phrase={completion} />
+          </p>
+        ) : null
+      }
     >
       <PanelBody>
         <BudgetSplit budget={budget} />

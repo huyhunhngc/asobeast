@@ -1,18 +1,16 @@
 import { Injectable } from '@nestjs/common';
-import { ConfigService } from '@nestjs/config';
 import {
   STORES,
   type Store,
   type StoreRunStatus,
   type WorkspaceRunStatus,
 } from '@asobeast/shared';
-import { Env } from '../config/env';
 import { PrismaService } from '../prisma/prisma.service';
-import { previousDailyRun } from './daily-schedule';
+import { captureDayFloor, captureWindowStart } from './capture-window';
 import { runStateOf } from './run-state';
+import { RunTrigger } from './run-trigger';
 
 const HOUR_MS = 3_600_000;
-const DAY_MS = 24 * HOUR_MS;
 
 interface CaptureRow {
   store: Store;
@@ -29,17 +27,15 @@ interface TrackedRow {
 export class RunStatusService {
   constructor(
     private readonly prisma: PrismaService,
-    private readonly config: ConfigService<Env, true>,
+    private readonly runTrigger: RunTrigger,
   ) {}
 
   async forWorkspace(now = new Date()): Promise<WorkspaceRunStatus> {
-    const trigger =
-      previousDailyRun(this.config.get('CRON_DAILY', { infer: true }), now) ??
-      new Date(now.getTime() - DAY_MS);
+    const { slot, startedAt } = await this.runTrigger.latest(now);
 
     const [tracking, captures] = await Promise.all([
       this.tracked(),
-      this.captures(trigger),
+      this.captures(captureWindowStart(slot, now)),
     ]);
 
     const stores: StoreRunStatus[] = STORES.map((store) => ({
@@ -55,9 +51,9 @@ export class RunStatusService {
       state: runStateOf({
         tracked,
         captured,
-        hoursSinceTrigger: (now.getTime() - trigger.getTime()) / HOUR_MS,
+        hoursSinceTrigger: (now.getTime() - startedAt.getTime()) / HOUR_MS,
       }),
-      startedAt: trigger.toISOString(),
+      startedAt: startedAt.toISOString(),
       lastCaptureAt: latestCapture(captures),
       tracked,
       captured,
@@ -75,14 +71,15 @@ export class RunStatusService {
     `;
   }
 
-  private captures(trigger: Date): Promise<CaptureRow[]> {
+  private captures(since: Date): Promise<CaptureRow[]> {
     return this.prisma.$queryRaw<CaptureRow[]>`
       SELECT k."store",
              COUNT(DISTINCT r."keywordId")::int AS captured,
              MAX(r."createdAt") AS "lastCaptureAt"
       FROM "KeywordRanking" r
       JOIN "Keyword" k ON k."id" = r."keywordId"
-      WHERE r."createdAt" >= ${trigger}
+      WHERE r."date" >= ${captureDayFloor(since)}::date
+        AND r."createdAt" >= ${since}
       GROUP BY 1
     `;
   }

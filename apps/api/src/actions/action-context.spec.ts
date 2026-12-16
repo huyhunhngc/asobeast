@@ -1,7 +1,8 @@
+import { Store } from '@prisma/client';
+import { isDeepStrictEqual } from 'node:util';
 import { ConfigService } from '@nestjs/config';
 import {
   DailyBudget,
-  MetadataAuditResult,
   TrackedKeywordItem,
   UnknownStorefrontError,
 } from '@asobeast/shared';
@@ -11,7 +12,10 @@ import { DEFAULT_WORKSPACE_ID } from '../common/tenancy/default-workspace';
 import { ActionFunnelReader } from './action-funnel';
 import { PrismaService } from '../prisma/prisma.service';
 import { KeywordsService } from '../keywords/keywords.service';
-import { MetadataService } from '../metadata/metadata.service';
+import {
+  ActionsMetadataAudit,
+  MetadataService,
+} from '../metadata/metadata.service';
 import { missingListing } from '../apps/missing-listing';
 import {
   COMPETITOR_CHANGE_WINDOW_DAYS,
@@ -23,6 +27,9 @@ import {
   CONTEXT_SERP_WINDOW_DAYS,
   CONTEXT_WINDOW_DAYS,
 } from './action-context';
+import { RATING_DECLINE_RECENT_DAYS } from './rules/reviews-investigate-rating-decline';
+import { KEYWORD_FIELD_RELEASE_DAYS } from './rules/indexed-changes';
+import { keywordActionFingerprint } from './action-fingerprint';
 
 const NOW = new Date('2026-07-30T03:00:00.000Z');
 const DAY_MS = 86_400_000;
@@ -71,6 +78,10 @@ const APP = {
   store: 'APP_STORE' as const,
   storeAppId: '1000',
   country: 'us',
+  delistedAt: null as Date | null,
+  unlistedMarkets: [] as string[],
+  defaultLocalization: null as string | null,
+  appLocalizations: [] as Array<{ localization: string }>,
   competitors: [{ id: 'comp_1', storeAppId: '2000', name: 'Rival' }],
 };
 
@@ -94,15 +105,22 @@ interface PrismaStubData {
     keywordId: string;
     date: Date;
     position: number | null;
+    depth?: number;
+    resultCount?: number | null;
   }>;
   changeEvents?: Array<{
     appId: string;
     field: string;
+    country?: string | null;
     capturedAt: Date;
     after?: string | null;
     app?: { name: string | null };
   }>;
   reviews?: Array<Record<string, unknown>>;
+  reviewCaptureStarts?: Array<{
+    appId: string;
+    _min: { createdAt: Date | null };
+  }>;
   auditScores?: Array<typeof AUDIT_ROW>;
   snapshots?: Array<{
     appId: string;
@@ -117,8 +135,90 @@ interface PrismaStubData {
     storeAppId: string;
     title: string;
   }>;
-  heldActions?: Array<{ appId: string; fingerprint: string }>;
+  heldActions?: HeldActionRow[];
+  keywordFields?: Array<{
+    appId: string;
+    localization: string;
+    updatedAt: Date;
+  }>;
+  marketSnapshots?: unknown[];
+  searchEpochs?: Array<{ store: Store; source: string; firstSeenAt: Date }>;
 }
+
+interface HeldActionRow {
+  appId: string;
+  fingerprint: string;
+  rule?: string;
+  status?: string;
+  store?: string;
+  country?: string;
+  keywordId?: string | null;
+  evidence?: unknown;
+  lastSeenAt?: Date;
+  verifiedAt?: Date | null;
+  firstSeenAt?: Date;
+}
+
+type Filter = string | { in: string[] } | { not: string };
+
+interface HeldWhere {
+  appId?: { in: string[] };
+  rule: Filter;
+  status?: Filter;
+  OR?: Array<{ status: Filter; verifiedAt?: null }>;
+  keywordId?: { not: null };
+  lastSeenAt?: { gte: Date };
+}
+
+const passes = (filter: Filter, value: string): boolean => {
+  if (typeof filter === 'string') return filter === value;
+  if ('in' in filter) return filter.in.includes(value);
+  return filter.not !== value;
+};
+
+const heldRows = (rows: readonly HeldActionRow[], where: HeldWhere) =>
+  rows
+    .filter(
+      ({
+        appId,
+        rule = 'metadata.fix_lint',
+        status = 'OPEN',
+        keywordId = null,
+        lastSeenAt = NOW,
+        verifiedAt = null,
+      }) =>
+        (where.appId === undefined || where.appId.in.includes(appId)) &&
+        passes(where.rule, rule) &&
+        (where.status === undefined || passes(where.status, status)) &&
+        (where.OR === undefined ||
+          where.OR.some(
+            (branch) =>
+              passes(branch.status, status) &&
+              (branch.verifiedAt === undefined || verifiedAt === null),
+          )) &&
+        (where.keywordId === undefined || keywordId !== null) &&
+        (where.lastSeenAt === undefined ||
+          lastSeenAt.getTime() >= where.lastSeenAt.gte.getTime()),
+    )
+    .map(
+      ({
+        appId,
+        fingerprint,
+        store = 'APP_STORE',
+        country = 'us',
+        keywordId = null,
+        evidence = {},
+        firstSeenAt = NOW,
+      }) => ({
+        appId,
+        fingerprint,
+        store,
+        country,
+        keywordId,
+        evidence,
+        firstSeenAt,
+      }),
+    );
 
 const buildPrisma = (data: PrismaStubData = {}) => ({
   app: { findMany: jest.fn(() => Promise.resolve(data.apps ?? [APP])) },
@@ -128,19 +228,36 @@ const buildPrisma = (data: PrismaStubData = {}) => ({
   changeEvent: {
     findMany: jest.fn(() => Promise.resolve(data.changeEvents ?? [])),
   },
-  review: { findMany: jest.fn(() => Promise.resolve(data.reviews ?? [])) },
+  review: {
+    findMany: jest.fn(() => Promise.resolve(data.reviews ?? [])),
+    groupBy: jest.fn(() => Promise.resolve(data.reviewCaptureStarts ?? [])),
+  },
   auditScore: {
     findMany: jest.fn(() => Promise.resolve(data.auditScores ?? [])),
   },
   appSnapshot: {
-    findMany: jest.fn(() => Promise.resolve(data.snapshots ?? [])),
+    findMany: jest.fn((args: { where: { country?: unknown } }) =>
+      Promise.resolve(
+        isDeepStrictEqual(args.where.country, { not: null })
+          ? (data.marketSnapshots ?? [])
+          : (data.snapshots ?? []),
+      ),
+    ),
   },
   serpEntry: {
     findMany: jest.fn(() => Promise.resolve(data.serpEntries ?? [])),
     findFirst: jest.fn(() => Promise.resolve(null)),
   },
   actionItem: {
-    findMany: jest.fn(() => Promise.resolve(data.heldActions ?? [])),
+    findMany: jest.fn((args: { where: HeldWhere }) =>
+      Promise.resolve(heldRows(data.heldActions ?? [], args.where)),
+    ),
+  },
+  searchSourceEpoch: {
+    findMany: jest.fn(() => Promise.resolve(data.searchEpochs ?? [])),
+  },
+  keywordField: {
+    findMany: jest.fn(() => Promise.resolve(data.keywordFields ?? [])),
   },
 });
 
@@ -180,8 +297,13 @@ const loaderFor = (
       ),
     } as unknown as KeywordsService,
     {
-      audit: jest.fn(() =>
-        Promise.resolve({ coverage: [], fields: [], appId: 'app_1' }),
+      auditForActions: jest.fn(() =>
+        Promise.resolve({
+          coverage: [],
+          fields: [],
+          appId: 'app_1',
+          placements: new Map(),
+        }),
       ),
     } as unknown as MetadataService,
     workspaceScope,
@@ -201,6 +323,47 @@ describe('ActionContextLoader', () => {
       rankDropThreshold: 5,
     });
     expect(prisma.keywordRanking.findMany).not.toHaveBeenCalled();
+  });
+
+  describe('store search changes', () => {
+    const FIRST = new Date('2026-07-01T00:00:00.000Z');
+    const SECOND = new Date('2026-07-25T00:00:00.000Z');
+
+    it('carries the revision changes of each store', async () => {
+      const context = await loaderFor(
+        buildPrisma({
+          searchEpochs: [
+            {
+              store: 'APP_STORE',
+              source: 'app_store:1:direct',
+              firstSeenAt: FIRST,
+            },
+            {
+              store: 'APP_STORE',
+              source: 'app_store:2:direct',
+              firstSeenAt: SECOND,
+            },
+          ],
+        }),
+      ).load(budget, NOW);
+
+      expect(context.searchRevisionChanges.get('APP_STORE')).toEqual([SECOND]);
+    });
+
+    it('carries no change without epochs', async () => {
+      const context = await loaderFor(buildPrisma()).load(budget, NOW);
+
+      expect(context.searchRevisionChanges.size).toBe(0);
+    });
+
+    it('reads no epoch for an empty workspace', async () => {
+      const prisma = buildPrisma({ apps: [] });
+
+      const context = await loaderFor(prisma).load(budget, NOW);
+
+      expect(context.searchRevisionChanges.size).toBe(0);
+      expect(prisma.searchSourceEpoch.findMany).not.toHaveBeenCalled();
+    });
   });
 
   it('carries the class of every tracked keyword into the context', async () => {
@@ -232,6 +395,37 @@ describe('ActionContextLoader', () => {
     expect(context.apps[0].storeAppId).toBe('1000');
   });
 
+  it('reads whether the store still lists the app and in which markets', async () => {
+    const prisma = buildPrisma({
+      apps: [
+        APP,
+        {
+          ...APP,
+          id: 'app_2',
+          storeAppId: '2000',
+          delistedAt: new Date('2026-07-28T00:00:00.000Z'),
+          unlistedMarkets: ['de'],
+        },
+      ],
+    });
+
+    const context = await loaderFor(prisma, [keyword('kw_1', 'us')]).load(
+      budget,
+      NOW,
+    );
+
+    expect(
+      context.apps.map((app) => [
+        app.id,
+        app.delisted,
+        [...app.unlistedMarkets],
+      ]),
+    ).toEqual([
+      ['app_1', false, []],
+      ['app_2', true, ['de']],
+    ]);
+  });
+
   it('issues one bulk query per concern, never one per keyword', async () => {
     const prisma = buildPrisma();
     await loaderFor(prisma, [
@@ -244,7 +438,7 @@ describe('ActionContextLoader', () => {
     expect(prisma.changeEvent.findMany).toHaveBeenCalledTimes(2);
     expect(prisma.review.findMany).toHaveBeenCalledTimes(1);
     expect(prisma.auditScore.findMany).toHaveBeenCalledTimes(1);
-    expect(prisma.appSnapshot.findMany).toHaveBeenCalledTimes(2);
+    expect(prisma.appSnapshot.findMany).toHaveBeenCalledTimes(3);
     expect(prisma.serpEntry.findMany).toHaveBeenCalledTimes(1);
   });
 
@@ -361,6 +555,31 @@ describe('ActionContextLoader', () => {
     });
   });
 
+  it('reads since when the reviews of each app are captured', async () => {
+    const capturedAt = new Date('2026-06-01T08:00:00.000Z');
+    const prisma = buildPrisma({
+      reviewCaptureStarts: [
+        { appId: 'app_1', _min: { createdAt: capturedAt } },
+      ],
+    });
+
+    const context = await loaderFor(prisma).load(budget, NOW);
+
+    expect(prisma.review.groupBy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        by: ['appId'],
+        _min: { createdAt: true },
+      }),
+    );
+    expect(context.apps[0].reviewsCapturedSince).toEqual(capturedAt);
+  });
+
+  it('reads no capture start for an app without stored reviews', async () => {
+    const context = await loaderFor(buildPrisma({})).load(budget, NOW);
+
+    expect(context.apps[0].reviewsCapturedSince).toBeNull();
+  });
+
   it('reads your newest store update and each competitor newest one', async () => {
     const own = new Date('2026-03-01T00:00:00.000Z');
     const rival = new Date('2026-07-10T00:00:00.000Z');
@@ -395,7 +614,7 @@ describe('ActionContextLoader', () => {
         },
       }),
     ]);
-    expect(prisma.appSnapshot.findMany.mock.calls[1]).toEqual([
+    expect(prisma.appSnapshot.findMany.mock.calls[2]).toEqual([
       {
         where: {
           appId: { in: ['comp_1'] },
@@ -458,6 +677,73 @@ describe('ActionContextLoader', () => {
     );
   });
 
+  it('keeps the depth of every check', async () => {
+    const prisma = buildPrisma({
+      rankings: [
+        {
+          appId: 'app_1',
+          keywordId: 'kw_1',
+          date: new Date('2026-07-27T00:00:00.000Z'),
+          position: null,
+          depth: 30,
+        },
+        {
+          appId: 'app_1',
+          keywordId: 'kw_1',
+          date: new Date('2026-07-28T00:00:00.000Z'),
+          position: 4,
+          depth: 200,
+        },
+      ],
+    });
+
+    const context = await loaderFor(prisma, [keyword('kw_1', 'us')]).load(
+      budget,
+      NOW,
+    );
+
+    expect(context.apps[0].rankingDaysByKeyword.get('kw_1')).toEqual([
+      { date: '2026-07-27', position: null, depth: 30 },
+      { date: '2026-07-28', position: 4, depth: 200 },
+    ]);
+    expect(prisma.keywordRanking.findMany.mock.calls[0][0]).toMatchObject({
+      select: {
+        appId: true,
+        keywordId: true,
+        date: true,
+        position: true,
+        depth: true,
+      },
+    });
+  });
+
+  it('carries whether a check found the search empty', async () => {
+    const prisma = buildPrisma({
+      rankings: [
+        {
+          appId: 'app_1',
+          keywordId: 'kw_1',
+          date: new Date('2026-07-28T00:00:00.000Z'),
+          position: null,
+          depth: 200,
+          resultCount: 0,
+        },
+      ],
+    });
+
+    const context = await loaderFor(prisma, [keyword('kw_1', 'us')]).load(
+      budget,
+      NOW,
+    );
+
+    expect(context.apps[0].rankingDaysByKeyword.get('kw_1')).toEqual([
+      { date: '2026-07-28', position: null, depth: 200, resultCount: 0 },
+    ]);
+    expect(prisma.keywordRanking.findMany.mock.calls[0][0]).toMatchObject({
+      select: { resultCount: true },
+    });
+  });
+
   it('reads only the top 10 of each SERP day', async () => {
     const prisma = buildPrisma();
     await loaderFor(prisma, [keyword('kw_1', 'us')]).load(budget, NOW);
@@ -483,7 +769,7 @@ describe('ActionContextLoader', () => {
   });
 
   describe('market listings', () => {
-    const titleAudit = (country: string): MetadataAuditResult =>
+    const titleAudit = (country: string): ActionsMetadataAudit =>
       ({
         appId: 'app_1',
         coverage: [],
@@ -497,10 +783,11 @@ describe('ActionContextLoader', () => {
             issues: [],
           },
         ],
-      }) as unknown as MetadataAuditResult;
+        placements: new Map([[`kw_in_${country}`, []]]),
+      }) as unknown as ActionsMetadataAudit;
 
     const marketLoader = (
-      audit: (appId: string, country: string) => Promise<MetadataAuditResult>,
+      audit: (appId: string, country: string) => Promise<ActionsMetadataAudit>,
       prisma = buildPrisma(),
     ): ActionContextLoader =>
       new ActionContextLoader(
@@ -522,7 +809,7 @@ describe('ActionContextLoader', () => {
             ]),
           ),
         } as unknown as KeywordsService,
-        { audit } as unknown as MetadataService,
+        { auditForActions: audit } as unknown as MetadataService,
         workspaceScope,
         noFunnels,
       );
@@ -551,6 +838,21 @@ describe('ActionContextLoader', () => {
         ['fr', 'fr'],
         ['tr', 'tr'],
       ]);
+    });
+
+    it('carries the placements of the home market and of each other market', async () => {
+      const audit = jest.fn((_appId: string, country: string) =>
+        Promise.resolve(titleAudit(country)),
+      );
+
+      const context = await marketLoader(audit).load(budget, NOW);
+
+      expect([...context.apps[0].placements.keys()]).toEqual(['kw_in_us']);
+      expect(
+        context.apps[0].marketMetadata.map((market) => [
+          ...market.placements.keys(),
+        ]),
+      ).toEqual([['kw_in_de'], ['kw_in_fr'], ['kw_in_tr']]);
     });
 
     it('audits the markets of an app one at a time', async () => {
@@ -623,6 +925,227 @@ describe('ActionContextLoader', () => {
       expect([...context.apps[0].heldLintFingerprints]).toEqual([
         'fp_au_subtitle',
       ]);
+    });
+
+    it('carries the fingerprints of the open and snoozed capped actions of each app', async () => {
+      const prisma = buildPrisma({
+        heldActions: [
+          {
+            appId: 'app_1',
+            fingerprint: 'fp_push',
+            rule: 'keyword.push_to_top10',
+            status: 'OPEN',
+          },
+          {
+            appId: 'app_1',
+            fingerprint: 'fp_prune',
+            rule: 'keyword.prune',
+            status: 'SNOOZED',
+          },
+          {
+            appId: 'app_1',
+            fingerprint: 'fp_theme_done',
+            rule: 'reviews.investigate_theme',
+            status: 'DONE',
+          },
+          {
+            appId: 'app_1',
+            fingerprint: 'fp_theme',
+            rule: 'reviews.investigate_theme',
+            status: 'OPEN',
+          },
+          { appId: 'app_1', fingerprint: 'fp_lint' },
+          {
+            appId: 'app_other',
+            fingerprint: 'fp_other',
+            rule: 'keyword.prune',
+            status: 'OPEN',
+          },
+        ],
+      });
+
+      const context = await marketLoader(
+        (_appId, country) => Promise.resolve(titleAudit(country)),
+        prisma,
+      ).load(budget, NOW);
+
+      expect([...context.apps[0].heldCappedFingerprints].sort()).toEqual([
+        'fp_prune',
+        'fp_push',
+        'fp_theme',
+      ]);
+    });
+
+    it('carries the theme and version of every stored theme action of each app', async () => {
+      const theme = (status: string, evidence: unknown) => ({
+        appId: 'app_1',
+        fingerprint: `fp_${status}`,
+        rule: 'reviews.investigate_theme',
+        status,
+        evidence,
+      });
+      const prisma = buildPrisma({
+        heldActions: [
+          theme('DONE', { theme: 'crashes', version: '4.2.0' }),
+          theme('DISMISSED', { theme: 'login broken', version: '4.1.0' }),
+          theme('RESOLVED', { theme: 'slow sync' }),
+        ],
+      });
+
+      const context = await marketLoader(
+        (_appId, country) => Promise.resolve(titleAudit(country)),
+        prisma,
+      ).load(budget, NOW);
+
+      expect(prisma.actionItem.findMany).toHaveBeenCalledWith({
+        where: { appId: { in: ['app_1'] }, rule: 'reviews.investigate_theme' },
+        select: { appId: true, evidence: true },
+      });
+      expect([...context.apps[0].storedThemes].sort()).toEqual([
+        'crashes~4.2.0',
+        'login broken~4.1.0',
+      ]);
+    });
+
+    it('carries the fingerprints of the dismissed keyword actions of each app', async () => {
+      const prisma = buildPrisma({
+        heldActions: [
+          {
+            appId: 'app_1',
+            fingerprint: 'fp_add',
+            rule: 'keyword.add_uncovered',
+            status: 'DISMISSED',
+          },
+          {
+            appId: 'app_1',
+            fingerprint: 'fp_push',
+            rule: 'keyword.push_to_top10',
+            status: 'DISMISSED',
+          },
+          {
+            appId: 'app_1',
+            fingerprint: 'fp_open',
+            rule: 'keyword.add_uncovered',
+            status: 'OPEN',
+          },
+          {
+            appId: 'app_1',
+            fingerprint: 'fp_prune',
+            rule: 'keyword.prune',
+            status: 'DISMISSED',
+          },
+        ],
+      });
+
+      const context = await marketLoader(
+        (_appId, country) => Promise.resolve(titleAudit(country)),
+        prisma,
+      ).load(budget, NOW);
+
+      expect([...context.apps[0].declinedKeywordFingerprints].sort()).toEqual([
+        'fp_add',
+        'fp_push',
+      ]);
+    });
+
+    describe('a pushed move that may not be live', () => {
+      const DAY = 86_400_000;
+      const daysAgo = (days: number) => new Date(NOW.getTime() - days * DAY);
+      const moving = {
+        placements: [
+          {
+            field: 'subtitle',
+            words: 'habit tracker',
+            needs: 13,
+            free: 20,
+            room: true,
+            removes: { field: 'keywordField', words: 'habit,tracker' },
+          },
+        ],
+      };
+      const push = (
+        keywordId: string,
+        overrides: Partial<HeldActionRow> = {},
+      ): HeldActionRow => ({
+        appId: 'app_1',
+        fingerprint: `fp_${keywordId}`,
+        rule: 'keyword.push_to_top10',
+        status: 'OPEN',
+        keywordId,
+        evidence: moving,
+        lastSeenAt: daysAgo(1),
+        ...overrides,
+      });
+      const addFingerprint = (keywordId: string) =>
+        keywordActionFingerprint('keyword.add_uncovered', {
+          appId: 'app_1',
+          store: 'APP_STORE',
+          country: 'us',
+          keywordId,
+        });
+      const load = (prisma: ReturnType<typeof buildPrisma>) =>
+        marketLoader(
+          (_appId, country) => Promise.resolve(titleAudit(country)),
+          prisma,
+        ).load(budget, NOW);
+
+      it('carries the add fingerprints of keywords whose pushed move may not be live', async () => {
+        const prisma = buildPrisma({
+          heldActions: [
+            push('kw_1'),
+            push('kw_2', { status: 'RESOLVED', lastSeenAt: daysAgo(2) }),
+            push('kw_3', { status: 'DONE', lastSeenAt: daysAgo(13) }),
+            push('kw_4', { status: 'DISMISSED' }),
+            push('kw_5', {
+              evidence: {
+                placements: [
+                  {
+                    field: 'subtitle',
+                    words: 'habit',
+                    needs: 5,
+                    free: 20,
+                    room: true,
+                  },
+                ],
+              },
+            }),
+            push('kw_6', { lastSeenAt: daysAgo(15) }),
+            push('kw_10', { evidence: { blockedBy: ['no-room'] } }),
+            push('kw_7', { rule: 'keyword.add_uncovered' }),
+            push('kw_8', { rule: 'keyword.prune' }),
+            push('kw_9', { appId: 'app_other' }),
+          ],
+        });
+
+        const context = await load(prisma);
+
+        expect([...context.apps[0].movedKeywordFingerprints].sort()).toEqual(
+          ['kw_1', 'kw_2', 'kw_3'].map(addFingerprint).sort(),
+        );
+      });
+
+      it('reads push rows only for the moved words', async () => {
+        const prisma = buildPrisma();
+
+        await load(prisma);
+
+        expect(prisma.actionItem.findMany).toHaveBeenCalledWith({
+          where: {
+            appId: { in: ['app_1'] },
+            rule: 'keyword.push_to_top10',
+            status: { not: 'DISMISSED' },
+            keywordId: { not: null },
+            lastSeenAt: { gte: new Date('2026-07-16T03:00:00.000Z') },
+          },
+          select: {
+            appId: true,
+            store: true,
+            country: true,
+            keywordId: true,
+            evidence: true,
+          },
+        });
+      });
     });
   });
 
@@ -843,6 +1366,41 @@ describe('ActionContextLoader', () => {
     expect(context.apps[0].audit).toBeNull();
   });
 
+  it('reads the change events of every market and keeps the market of each', async () => {
+    const context = await loaderFor(
+      buildPrisma({
+        changeEvents: [
+          { appId: 'app_1', field: 'title', country: null, capturedAt: NOW },
+          { appId: 'app_1', field: 'subtitle', country: 'de', capturedAt: NOW },
+        ],
+      }),
+      [],
+    ).load(budget, NOW);
+
+    expect(context.apps[0].changeEvents).toEqual([
+      { field: 'title', country: 'us', capturedAt: NOW },
+      { field: 'subtitle', country: 'de', capturedAt: NOW },
+    ]);
+  });
+
+  it('reads market events through one scoped query', async () => {
+    const prisma = buildPrisma();
+    await loaderFor(prisma, [keyword('kw_1', 'us')]).load(budget, NOW);
+    const rankingArgs = prisma.keywordRanking.findMany.mock
+      .calls[0][0] as unknown as { where: { date: { gte: Date } } };
+
+    expect(prisma.changeEvent.findMany.mock.calls[0]).toEqual([
+      expect.objectContaining({
+        where: {
+          appId: { in: ['app_1'] },
+          localization: null,
+          capturedAt: { gte: rankingArgs.where.date.gte },
+        },
+        select: { appId: true, field: true, country: true, capturedAt: true },
+      }),
+    ]);
+  });
+
   it('drops change events whose field is not a known change field', async () => {
     const context = await loaderFor(
       buildPrisma({
@@ -855,7 +1413,102 @@ describe('ActionContextLoader', () => {
     ).load(budget, NOW);
 
     expect(context.apps[0].changeEvents).toEqual([
-      { field: 'title', capturedAt: NOW },
+      { field: 'title', country: 'us', capturedAt: NOW },
+    ]);
+  });
+
+  it('reads the keyword field saves a release in the window may carry', async () => {
+    const savedAt = new Date(NOW.getTime() - 40 * DAY_MS);
+    const prisma = buildPrisma({
+      apps: [{ ...APP, defaultLocalization: 'es-MX' }],
+      keywordFields: [
+        { appId: 'app_1', localization: 'en-US', updatedAt: savedAt },
+      ],
+    });
+
+    const context = await loaderFor(prisma, []).load(budget, NOW);
+
+    expect(prisma.keywordField.findMany).toHaveBeenCalledWith({
+      where: {
+        appId: { in: ['app_1'] },
+        updatedAt: {
+          gte: new Date(
+            NOW.getTime() -
+              (CONTEXT_WINDOW_DAYS + KEYWORD_FIELD_RELEASE_DAYS) * DAY_MS,
+          ),
+        },
+      },
+      select: { appId: true, localization: true, updatedAt: true },
+    });
+    const appArgs = prisma.app.findMany.mock.calls[0][0] as unknown as {
+      select: Record<string, unknown>;
+    };
+    expect(appArgs.select.defaultLocalization).toBe(true);
+    expect(context.apps[0].defaultLocalization).toBe('es-MX');
+    expect(context.apps[0].keywordFieldSaves).toEqual([
+      { localization: 'en-US', savedAt },
+    ]);
+  });
+
+  it('reads the localizations recorded for each app', async () => {
+    const prisma = buildPrisma({
+      apps: [
+        {
+          ...APP,
+          appLocalizations: [{ localization: 'en-US' }, { localization: 'de' }],
+        },
+      ],
+    });
+
+    const context = await loaderFor(prisma, []).load(budget, NOW);
+
+    const appArgs = prisma.app.findMany.mock.calls[0][0] as unknown as {
+      select: Record<string, unknown>;
+    };
+    expect(appArgs.select.appLocalizations).toEqual({
+      select: { localization: true },
+    });
+    expect(context.apps[0].recordedLocalizations).toEqual(
+      new Set(['en-US', 'de']),
+    );
+  });
+
+  it('anchors each app on its held rows of the anchored rules', async () => {
+    const context = await loaderFor(
+      buildPrisma({
+        heldActions: [
+          {
+            appId: 'app_1',
+            fingerprint: 'fp_open',
+            rule: 'rank.investigate_unexplained_drop',
+            evidence: { since: '2026-07-10', visibilityBefore: 63.1 },
+          },
+          {
+            appId: 'app_1',
+            fingerprint: 'fp_verified',
+            rule: 'conversion.investigate_drop',
+            status: 'DONE',
+            verifiedAt: NOW,
+          },
+          {
+            appId: 'app_1',
+            fingerprint: 'fp_resolved',
+            rule: 'reviews.investigate_rating_decline',
+            status: 'RESOLVED',
+          },
+        ],
+      }),
+      [],
+    ).load(budget, NOW);
+
+    expect([...context.apps[0].anchors.entries()]).toEqual([
+      [
+        'fp_open',
+        {
+          since: '2026-07-10',
+          evidence: { since: '2026-07-10', visibilityBefore: 63.1 },
+        },
+      ],
     ]);
   });
 
@@ -873,6 +1526,77 @@ describe('ActionContextLoader', () => {
 
     expect(context.apps[0].latestVersion).toBe('4.2.0');
     expect(context.apps[0].previousVersion).toBe('4.1.0');
+  });
+
+  it('lists the releases of the window, newest first', async () => {
+    const context = await loaderFor(
+      buildPrisma({
+        snapshots: [
+          {
+            appId: 'app_1',
+            version: '4.2.0',
+            capturedAt: NOW,
+            storeUpdatedAt: null,
+          },
+          {
+            appId: 'app_1',
+            version: '4.2.0',
+            capturedAt: new Date('2026-07-20T03:00:00.000Z'),
+            storeUpdatedAt: null,
+          },
+          {
+            appId: 'app_1',
+            version: '4.1.0',
+            capturedAt: new Date('2026-07-10T03:00:00.000Z'),
+            storeUpdatedAt: new Date('2026-07-08T00:00:00.000Z'),
+          },
+        ],
+      }),
+      [],
+    ).load(budget, NOW);
+
+    expect(context.apps[0].releases).toEqual([
+      { version: '4.2.0', releasedAt: new Date('2026-07-20T03:00:00.000Z') },
+      { version: '4.1.0', releasedAt: new Date('2026-07-08T00:00:00.000Z') },
+    ]);
+  });
+
+  it('reads the ratings of the other markets over the recent rating decline days', async () => {
+    const capturedAt = new Date('2026-07-20T03:00:00.000Z');
+    const prisma = buildPrisma({
+      marketSnapshots: [
+        {
+          appId: 'app_1',
+          country: 'de',
+          capturedAt,
+          ratingAvg: 4.4,
+          ratingCount: 310,
+        },
+      ],
+    });
+
+    const context = await loaderFor(prisma, []).load(budget, NOW);
+
+    expect(prisma.appSnapshot.findMany).toHaveBeenCalledWith({
+      where: {
+        appId: { in: ['app_1'] },
+        country: { not: null },
+        localization: null,
+        capturedAt: {
+          gte: new Date(NOW.getTime() - RATING_DECLINE_RECENT_DAYS * DAY_MS),
+        },
+      },
+      select: {
+        appId: true,
+        country: true,
+        capturedAt: true,
+        ratingAvg: true,
+        ratingCount: true,
+      },
+    });
+    expect(context.apps[0].marketRatings).toEqual([
+      { country: 'de', capturedAt, ratingAvg: 4.4, ratingCount: 310 },
+    ]);
   });
 
   it('reports no previous version for a first release', async () => {
@@ -914,8 +1638,13 @@ describe('ActionContextLoader', () => {
         ),
       } as unknown as KeywordsService,
       {
-        audit: jest.fn(() =>
-          Promise.resolve({ coverage: [], fields: [], appId: 'app_1' }),
+        auditForActions: jest.fn(() =>
+          Promise.resolve({
+            coverage: [],
+            fields: [],
+            appId: 'app_1',
+            placements: new Map(),
+          }),
         ),
       } as unknown as MetadataService,
       workspaceScope,
@@ -938,8 +1667,13 @@ describe('ActionContextLoader', () => {
         listTracked: jest.fn(() => Promise.reject(new Error('App not found'))),
       } as unknown as KeywordsService,
       {
-        audit: jest.fn(() =>
-          Promise.resolve({ coverage: [], fields: [], appId: 'app_1' }),
+        auditForActions: jest.fn(() =>
+          Promise.resolve({
+            coverage: [],
+            fields: [],
+            appId: 'app_1',
+            placements: new Map(),
+          }),
         ),
       } as unknown as MetadataService,
       workspaceScope,

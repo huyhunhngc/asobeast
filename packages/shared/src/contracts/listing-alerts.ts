@@ -1,6 +1,18 @@
 import type { Store } from '../index';
 import type { AlertAppIdentity } from './changes';
 
+export interface FallenMarketRating {
+  country: string;
+  from: number;
+  to: number;
+  ratingCount: number;
+}
+
+export interface ReleaseDay {
+  version: string;
+  releasedOn: string;
+}
+
 export interface RatingDroppedPayload {
   event: 'rating.dropped';
   occurredAt: string;
@@ -14,6 +26,8 @@ export interface RatingDroppedPayload {
   toDate: string;
   dropTenths: number;
   version: string | null;
+  release?: ReleaseDay;
+  markets?: FallenMarketRating[];
   actionId: string | null;
 }
 

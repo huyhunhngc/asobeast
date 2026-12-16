@@ -3,9 +3,11 @@ import request from 'supertest';
 import type {
   AppSummary,
   CompetitorAnalysis,
+  CompetitorsSinceYesterday,
   PortfolioHistory,
   PortfolioSummary,
   SerpSnapshot,
+  ShelfPresence,
   TrackedKeywordItem,
 } from '@asobeast/shared';
 import {
@@ -14,6 +16,7 @@ import {
   SHARED_COMPETITOR_ID,
   SHARED_KEYWORD,
   SHARED_PLAY_APP_ID,
+  SHARED_STORE_APP_ID,
 } from './fixture';
 import { IsolationWorkspace } from './fixture';
 
@@ -30,6 +33,11 @@ const LISTS: ScopedRead[] = [
   {
     name: 'GET /apps',
     path: () => '/apps',
+    identity: ids,
+  },
+  {
+    name: 'GET /app-folders',
+    path: () => '/app-folders',
     identity: ids,
   },
   {
@@ -98,6 +106,24 @@ const LISTS: ScopedRead[] = [
     name: 'GET /apps/:id/competitors',
     path: (workspace) => `/apps/${workspace.appleAppId}/competitors`,
     identity: ids,
+  },
+  {
+    name: 'GET /apps/:id/competitors/shelf-presence',
+    path: (workspace) =>
+      `/apps/${workspace.appleAppId}/competitors/shelf-presence`,
+    identity: (body) =>
+      (body as { pages: { appId: string }[] }).pages
+        .map((page) => page.appId)
+        .sort(),
+  },
+  {
+    name: 'GET /apps/:id/competitors/since-yesterday',
+    path: (workspace) =>
+      `/apps/${workspace.appleAppId}/competitors/since-yesterday`,
+    identity: (body) => {
+      const { appId, moves } = body as CompetitorsSinceYesterday;
+      return [appId, ...moves.map((move) => move.competitor.id).sort()];
+    },
   },
   {
     name: 'GET /apps/:id/reviews',
@@ -222,6 +248,11 @@ const BY_ID = [
       `/apps/${w.appleAppId}/competitors/analysis`,
   },
   {
+    name: 'GET /apps/:id/competitors/since-yesterday',
+    path: (w: IsolationWorkspace) =>
+      `/apps/${w.appleAppId}/competitors/since-yesterday`,
+  },
+  {
     name: 'GET /apps/:id/changes/impact',
     path: (w: IsolationWorkspace) => `/apps/${w.appleAppId}/changes/impact`,
   },
@@ -242,6 +273,14 @@ const BY_ID = [
     name: 'GET /apps/:id/rank-distribution-history',
     path: (w: IsolationWorkspace) =>
       `/apps/${w.appleAppId}/rank-distribution-history`,
+  },
+  {
+    name: 'GET /apps/:id/peer-comparison',
+    path: (w: IsolationWorkspace) => `/apps/${w.appleAppId}/peer-comparison`,
+  },
+  {
+    name: 'GET /apps/:id/rankings/compare',
+    path: (w: IsolationWorkspace) => `/apps/${w.appleAppId}/rankings/compare`,
   },
   {
     name: 'GET /apps/:id/serp-movers',
@@ -357,6 +396,111 @@ describe('Read isolation', () => {
     expect(shareB?.competitors).toBe(1);
     expect(shareA?.current).toBeGreaterThan(50);
     expect(shareB?.current).toBeLessThan(50);
+  });
+
+  it("never lists another workspace's shelf host page", async () => {
+    const day = '2026-07-01';
+    const hostOnlyB = await fixture.db.app.create({
+      data: {
+        workspaceId: fixture.b.id,
+        store: Store.APP_STORE,
+        storeAppId: '999999999',
+        country: 'us',
+        name: 'Rival only B tracks',
+        isCompetitor: true,
+        primaryAppId: fixture.b.appleAppId,
+      },
+    });
+    await fixture.db.shelfRead.create({
+      data: {
+        store: Store.APP_STORE,
+        hostStoreAppId: '999999999',
+        country: 'us',
+        date: new Date(`${day}T00:00:00.000Z`),
+        size: 1,
+        capturedAt: new Date(`${day}T12:00:00.000Z`),
+      },
+    });
+    await fixture.db.shelfEntry.create({
+      data: {
+        store: Store.APP_STORE,
+        hostStoreAppId: '999999999',
+        country: 'us',
+        date: new Date(`${day}T00:00:00.000Z`),
+        position: 1,
+        listedStoreAppId: SHARED_STORE_APP_ID,
+      },
+    });
+    const presenceOf = async (workspace: IsolationWorkspace) =>
+      (
+        await workspace.agent
+          .get(`/apps/${workspace.appleAppId}/competitors/shelf-presence`)
+          .expect(200)
+      ).body as ShelfPresence;
+
+    try {
+      const forA = await presenceOf(fixture.a);
+      const forB = await presenceOf(fixture.b);
+
+      expect(JSON.stringify(forA)).not.toContain('999999999');
+      expect(
+        forA.pages.every((page) => page.appId === fixture.a.competitorId),
+      ).toBe(true);
+      expect(forA.pages.map((page) => page.storeAppId)).not.toContain(
+        '999999999',
+      );
+      expect(forB.pages.some((page) => page.storeAppId === '999999999')).toBe(
+        true,
+      );
+      expect(
+        forB.pages.find((page) => page.storeAppId === '999999999'),
+      ).toMatchObject({
+        capturedOn: day,
+        shelfSize: 1,
+        position: 1,
+        lastSeenOn: day,
+      });
+    } finally {
+      await fixture.db.shelfEntry.deleteMany({
+        where: { hostStoreAppId: '999999999' },
+      });
+      await fixture.db.shelfRead.deleteMany({
+        where: { hostStoreAppId: '999999999' },
+      });
+      await fixture.db.app.delete({ where: { id: hostOnlyB.id } });
+    }
+  });
+
+  it("never answers a move of another workspace's competitor", async () => {
+    const onlyB = await fixture.db.changeEvent.create({
+      data: {
+        appId: fixture.b.competitorId,
+        field: 'version',
+        before: '1.0',
+        after: '9.9-only-b',
+      },
+    });
+    const movesOf = async (workspace: IsolationWorkspace) =>
+      (
+        await workspace.agent
+          .get(`/apps/${workspace.appleAppId}/competitors/since-yesterday`)
+          .expect(200)
+      ).body as CompetitorsSinceYesterday;
+
+    try {
+      const forA = await movesOf(fixture.a);
+      const forB = await movesOf(fixture.b);
+
+      expect(JSON.stringify(forA)).not.toContain('9.9-only-b');
+      expect(JSON.stringify(forA)).not.toContain(fixture.b.competitorId);
+      expect(
+        forB.moves.find(
+          (move) => move.competitor.id === fixture.b.competitorId,
+        ),
+      ).toMatchObject({ kind: 'version', to: '9.9-only-b' });
+    } finally {
+      await fixture.db.changeEvent.delete({ where: { id: onlyB.id } });
+    }
   });
 
   it("refuses a breakdown of another workspace's private keyword", async () => {
@@ -548,8 +692,13 @@ describe('Read isolation', () => {
     }
   });
 
-  it('answers the same short description to every workspace and never a listing summary', async () => {
+  it('answers each workspace only the short description it captured, and the same kept one of an app neither follows', async () => {
     const day = '2026-07-01';
+    const A_KNOWS = 'Habit tracker only A knows';
+    const B_KNOWS = 'Habit tracker only B knows';
+    const STORE_SAID = 'Habit tracker a score read';
+    const STRANGER = 'com.example.stranger';
+    const shown = new Date(`${day}T00:00:00.000Z`);
     const keyword = await fixture.db.keyword.create({
       data: { text: 'habit tracker', store: Store.GOOGLE_PLAY, country: 'us' },
     });
@@ -562,8 +711,8 @@ describe('Read isolation', () => {
     });
     const snapshots = await Promise.all(
       [
-        [fixture.a.playAppId, 'Summary only A knows'],
-        [fixture.b.playAppId, 'Summary only B knows'],
+        [fixture.a.playAppId, A_KNOWS],
+        [fixture.b.playAppId, B_KNOWS],
       ].map(([appId, summary]) =>
         fixture.db.appSnapshot.create({
           data: {
@@ -577,15 +726,23 @@ describe('Read isolation', () => {
         }),
       ),
     );
-    await fixture.db.serpEntry.create({
-      data: {
+    const storeAppIds = [SHARED_PLAY_APP_ID, STRANGER];
+    await fixture.db.serpEntry.createMany({
+      data: storeAppIds.map((storeAppId, index) => ({
         keywordId: keyword.id,
-        date: new Date(`${day}T00:00:00.000Z`),
-        position: 1,
-        storeAppId: SHARED_PLAY_APP_ID,
+        date: shown,
+        position: index + 1,
+        storeAppId,
         title: 'Tracker',
-        shortDescription: 'Habit tracker and planner',
-      },
+      })),
+    });
+    await fixture.db.playShortDescription.createMany({
+      data: storeAppIds.map((storeAppId) => ({
+        storeAppId,
+        country: 'us',
+        day: shown,
+        text: STORE_SAID,
+      })),
     });
     const serpOf = async (workspace: IsolationWorkspace) =>
       (
@@ -595,17 +752,32 @@ describe('Read isolation', () => {
       ).body as SerpSnapshot;
 
     try {
-      const answers = await Promise.all([serpOf(fixture.a), serpOf(fixture.b)]);
+      const [answerA, answerB] = await Promise.all([
+        serpOf(fixture.a),
+        serpOf(fixture.b),
+      ]);
 
-      for (const answer of answers) {
-        expect(answer.entries[0]).toMatchObject({
-          shortDescription: 'Habit tracker and planner',
-          placement: 'subtitle',
+      expect(answerA.entries[0]).toMatchObject({
+        shortDescription: A_KNOWS,
+        placement: 'subtitle',
+      });
+      expect(JSON.stringify(answerA)).not.toContain(B_KNOWS);
+      expect(answerB.entries[0]).toMatchObject({
+        shortDescription: B_KNOWS,
+        placement: 'subtitle',
+      });
+      expect(JSON.stringify(answerB)).not.toContain(A_KNOWS);
+      for (const { entries } of [answerA, answerB]) {
+        expect(entries[0]).not.toHaveProperty('shortDescriptionSeenOn');
+        expect(entries[1]).toMatchObject({
+          shortDescription: STORE_SAID,
+          shortDescriptionSeenOn: day,
         });
-        expect(JSON.stringify(answer)).not.toContain('Summary only A knows');
-        expect(JSON.stringify(answer)).not.toContain('Summary only B knows');
       }
     } finally {
+      await fixture.db.playShortDescription.deleteMany({
+        where: { storeAppId: { in: storeAppIds } },
+      });
       await fixture.db.appSnapshot.deleteMany({
         where: { id: { in: snapshots.map((snapshot) => snapshot.id) } },
       });

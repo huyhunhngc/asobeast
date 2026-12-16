@@ -6,13 +6,24 @@ import type {
   WorkspaceDeletionStatus,
   WorkspaceRunStatus,
 } from "@asobeast/shared";
-import { formatDateTime } from "@/lib/format";
+import { formatMoment, formatUtcDateTime } from "@/lib/format";
+import { phraseText } from "@/lib/moment-phrase";
 import { runDelayNotice } from "./run-delay-notice";
 import {
   SCRAPER_BREAKAGE_URL,
   systemNotice,
   WORKSPACE_DELETION_HREF,
 } from "./system-notice";
+
+const noticeIn = ({
+  zone,
+  ...input
+}: Parameters<typeof systemNotice>[0] & { zone: string }) => {
+  const notice = systemNotice(input);
+  return (
+    notice && { ...notice, detail: phraseText(notice.detail, zone, "12h") }
+  );
+};
 
 function healthOf(
   states: Partial<Record<StoreHealth["store"], StoreHealthState>>,
@@ -47,7 +58,8 @@ const ON_TIME: WorkspaceRunStatus = { ...DELAYED, state: "complete" };
 
 describe("systemNotice", () => {
   it("says a break is on us, that data is untouched, and which store is paused", () => {
-    const notice = systemNotice({
+    const notice = noticeIn({
+      zone: "UTC",
       stores: healthOf({ APP_STORE: "broken", GOOGLE_PLAY: "ok" }),
       run: ON_TIME,
     });
@@ -63,7 +75,8 @@ describe("systemNotice", () => {
   });
 
   it("lets a break outrank the delayed run it causes", () => {
-    const notice = systemNotice({
+    const notice = noticeIn({
+      zone: "UTC",
       stores: healthOf({ APP_STORE: "broken" }),
       run: DELAYED,
     });
@@ -73,7 +86,8 @@ describe("systemNotice", () => {
   });
 
   it("collapses both stores into one notice naming both", () => {
-    const notice = systemNotice({
+    const notice = noticeIn({
+      zone: "UTC",
       stores: healthOf({ APP_STORE: "broken", GOOGLE_PLAY: "broken" }),
       run: ON_TIME,
     });
@@ -85,7 +99,8 @@ describe("systemNotice", () => {
   });
 
   it("passes a delayed run through unchanged when every store parses", () => {
-    const notice = systemNotice({
+    const notice = noticeIn({
+      zone: "UTC",
       stores: healthOf({ APP_STORE: "ok", GOOGLE_PLAY: "ok" }),
       run: DELAYED,
     });
@@ -104,14 +119,22 @@ describe("systemNotice", () => {
     "says nothing about %s, which the user cannot act on",
     (state) => {
       expect(
-        systemNotice({ stores: healthOf({ APP_STORE: state }), run: ON_TIME }),
+        noticeIn({
+          zone: "UTC",
+          stores: healthOf({ APP_STORE: state }),
+          run: ON_TIME,
+        }),
       ).toBeNull();
     },
   );
 
   it("says nothing while everything is healthy", () => {
     expect(
-      systemNotice({ stores: healthOf({ APP_STORE: "ok" }), run: ON_TIME }),
+      noticeIn({
+        zone: "UTC",
+        stores: healthOf({ APP_STORE: "ok" }),
+        run: ON_TIME,
+      }),
     ).toBeNull();
   });
 
@@ -126,7 +149,8 @@ describe("systemNotice", () => {
 
     it("names the earliest erasure and links to cancelling it", () => {
       expect(
-        systemNotice({
+        noticeIn({
+          zone: "UTC",
           stores: healthOf({ APP_STORE: "ok" }),
           run: ON_TIME,
           deletion: SCHEDULED,
@@ -134,14 +158,26 @@ describe("systemNotice", () => {
       ).toEqual({
         variant: "destructive",
         title: "This workspace is scheduled for deletion",
-        detail: `Every app, keyword and history in it is erased on or after ${formatDateTime(SCHEDULED.dueAt ?? "")}. The owner can cancel it until then.`,
+        detail: `Every app, keyword and history in it is erased on or after ${formatUtcDateTime(SCHEDULED.dueAt ?? "", "12h")}. The owner can cancel it until then.`,
         href: WORKSPACE_DELETION_HREF,
         linkLabel: "Cancel deletion",
       });
     });
 
+    it("names the erasure in the viewer's zone", () => {
+      expect(
+        noticeIn({
+          zone: "Asia/Tokyo",
+          stores: healthOf({ APP_STORE: "ok" }),
+          run: ON_TIME,
+          deletion: SCHEDULED,
+        })?.detail,
+      ).toContain(formatMoment(SCHEDULED.dueAt ?? "", "Asia/Tokyo", "12h"));
+    });
+
     it("outranks a broken store and a delayed run", () => {
-      const notice = systemNotice({
+      const notice = noticeIn({
+        zone: "UTC",
         stores: healthOf({ APP_STORE: "broken" }),
         run: DELAYED,
         deletion: SCHEDULED,
@@ -151,7 +187,8 @@ describe("systemNotice", () => {
     });
 
     it("changes nothing while deletion is not scheduled", () => {
-      const notice = systemNotice({
+      const notice = noticeIn({
+        zone: "UTC",
         stores: healthOf({ APP_STORE: "broken" }),
         run: ON_TIME,
         deletion: {
@@ -168,7 +205,8 @@ describe("systemNotice", () => {
 
     it("announces nothing it cannot date", () => {
       expect(
-        systemNotice({
+        noticeIn({
+          zone: "UTC",
           stores: healthOf({ APP_STORE: "ok" }),
           run: ON_TIME,
           deletion: { ...SCHEDULED, dueAt: null },
@@ -178,12 +216,15 @@ describe("systemNotice", () => {
   });
 
   it("says nothing while either query is still in flight", () => {
-    expect(systemNotice({ stores: undefined, run: undefined })).toBeNull();
-    expect(systemNotice({ stores: undefined, run: DELAYED })?.variant).toBe(
-      "warning",
-    );
     expect(
-      systemNotice({
+      noticeIn({ zone: "UTC", stores: undefined, run: undefined }),
+    ).toBeNull();
+    expect(
+      noticeIn({ zone: "UTC", stores: undefined, run: DELAYED })?.variant,
+    ).toBe("warning");
+    expect(
+      noticeIn({
+        zone: "UTC",
         stores: healthOf({ APP_STORE: "broken" }),
         run: undefined,
       })?.variant,

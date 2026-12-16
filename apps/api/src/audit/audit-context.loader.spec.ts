@@ -4,14 +4,14 @@ import { AnalyticsService } from '../analytics/analytics.service';
 import { Env } from '../config/env';
 import { KeywordFieldService } from '../keywords/keyword-field.service';
 import { KeywordsService } from '../keywords/keywords.service';
+import { MissingListingError } from '../apps/missing-listing';
+import { MetadataService } from '../metadata/metadata.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { ScreenshotsService } from '../screenshots/screenshots.service';
 import { AuditAiService } from './audit-ai.service';
-import {
-  AuditContextLoader,
-  FEATURING_FRESH_DAYS,
-} from './audit-context.loader';
+import { AuditContextLoader } from './audit-context.loader';
 import { creativeFingerprint } from './creative/creative-observations';
+import { FEATURING_FRESH_DAYS } from './readiness';
 
 const D0 = new Date('2026-09-10T00:00:00.000Z');
 
@@ -47,6 +47,7 @@ interface LoaderOptions {
   snapshotFindFirst?: jest.Mock;
   featuringRow?: Record<string, unknown> | null;
   connectionStatus?: 'active' | 'rejected' | null;
+  auditForActions?: jest.Mock;
 }
 
 const featuringRowOf = (
@@ -64,6 +65,13 @@ const featuringRowOf = (
   nominationsError: null,
   promoError: null,
   readAt: new Date(Date.now() - 60 * 60 * 1000),
+  eventsNextStart: new Date('2026-11-28T00:00:00.000Z'),
+  eventsNextEnd: new Date('2026-12-09T00:00:00.000Z'),
+  lastEventEnd: new Date('2026-10-31T00:00:00.000Z'),
+  eventsInReview: 1,
+  eventsDraft: 2,
+  eventsError: null,
+  eventsReadAt: new Date(Date.now() - 60 * 60 * 1000),
   ...overrides,
 });
 
@@ -89,6 +97,7 @@ const buildLoader = (options: LoaderOptions = {}) => {
         store: options.store ?? 'APP_STORE',
         country: 'us',
         name: 'Habit Tracker',
+        storeAppId: 'com.dts.freefireth',
       }),
       findMany: jest.fn().mockResolvedValue([
         {
@@ -193,6 +202,11 @@ const buildLoader = (options: LoaderOptions = {}) => {
     analytics,
     config,
     { forApp } as unknown as ScreenshotsService,
+    {
+      auditForActions:
+        options.auditForActions ??
+        jest.fn().mockResolvedValue({ placements: new Map() }),
+    } as unknown as MetadataService,
   );
   return { loader, prisma };
 };
@@ -225,6 +239,50 @@ describe('AuditContextLoader.load', () => {
       opportunity: 60,
       keywordClass: 'competitorBrand',
     });
+  });
+
+  it('carries the placements of the home market listing', async () => {
+    const placements = new Map([
+      [
+        'habit tracker',
+        [
+          {
+            field: 'subtitle',
+            words: 'tracker',
+            needs: 7,
+            free: 12,
+            room: true,
+            after: null,
+            blockedBy: [],
+          },
+        ],
+      ],
+    ]);
+    const auditForActions = jest.fn().mockResolvedValue({ placements });
+    const { loader } = buildLoader({ auditForActions });
+    const context = await loader.load('app-1');
+
+    expect(auditForActions).toHaveBeenCalledWith('app-1', 'us');
+    expect(context.placements).toBe(placements);
+  });
+
+  it('places nothing for an app without a captured listing', async () => {
+    const { loader } = buildLoader({
+      auditForActions: jest
+        .fn()
+        .mockRejectedValue(new MissingListingError('No listing')),
+    });
+    const context = await loader.load('app-1');
+
+    expect(context.placements.size).toBe(0);
+  });
+
+  it('fails the load when the placements fail for another reason', async () => {
+    const { loader } = buildLoader({
+      auditForActions: jest.fn().mockRejectedValue(new Error('boom')),
+    });
+
+    await expect(loader.load('app-1')).rejects.toThrow('boom');
   });
 
   it('carries the coverage verdict of each keyword', async () => {
@@ -379,7 +437,50 @@ describe('AuditContextLoader featuring reads', () => {
       roleRefused: false,
       nominationsError: null,
       promoError: null,
+      events: {
+        nextStart: new Date('2026-11-28T00:00:00.000Z'),
+        nextEnd: new Date('2026-12-09T00:00:00.000Z'),
+        lastEnd: new Date('2026-10-31T00:00:00.000Z'),
+        inReview: 1,
+        drafts: 2,
+      },
+      eventsError: null,
     });
+  });
+
+  it('answers no event calendar before the events were ever read', async () => {
+    const { loader } = buildLoader({
+      featuringRow: featuringRowOf({ eventsReadAt: null }),
+    });
+    const context = await loader.load('app-1');
+
+    expect(context.featuring).toMatchObject({
+      submittedNominations: 1,
+      events: null,
+    });
+  });
+
+  it('passes an events read older than three days with its read time', async () => {
+    const eventsReadAt = new Date(Date.now() - 4 * 24 * 60 * 60 * 1000);
+    const { loader } = buildLoader({
+      featuringRow: featuringRowOf({ eventsReadAt }),
+    });
+    const context = await loader.load('app-1');
+
+    expect(context.featuring).toMatchObject({
+      submittedNominations: 1,
+      events: { inReview: 1, drafts: 2 },
+      eventsReadAt,
+    });
+  });
+
+  it('passes the events error with a fresh row', async () => {
+    const { loader } = buildLoader({
+      featuringRow: featuringRowOf({ eventsError: 'x' }),
+    });
+    const context = await loader.load('app-1');
+
+    expect(context.featuring?.eventsError).toBe('x');
   });
 
   it('answers no featuring reads when the connection was rejected', async () => {
@@ -404,16 +505,19 @@ describe('AuditContextLoader featuring reads', () => {
     expect(prisma.featuringSync.findFirst).not.toHaveBeenCalled();
   });
 
-  it('answers no featuring reads once the read grew older than three days', async () => {
-    const stale = featuringRowOf({
-      readAt: new Date(
-        Date.now() - (FEATURING_FRESH_DAYS * 24 * 60 * 60 * 1000 + 60_000),
-      ),
+  it('passes a read older than three days with its read time', async () => {
+    const readAt = new Date(
+      Date.now() - (FEATURING_FRESH_DAYS * 24 * 60 * 60 * 1000 + 60_000),
+    );
+    const { loader } = buildLoader({
+      featuringRow: featuringRowOf({ readAt }),
     });
-    const { loader } = buildLoader({ featuringRow: stale });
     const context = await loader.load('app-1');
 
-    expect(context.featuring).toBeNull();
+    expect(context.featuring).toMatchObject({
+      submittedNominations: 1,
+      readAt,
+    });
   });
 
   it('answers no featuring reads while the read never settled', async () => {
@@ -508,5 +612,33 @@ describe('AuditContextLoader screenshot captions', () => {
 
     expect(forApp).not.toHaveBeenCalled();
     expect(context.screenshotCaptions).toBeNull();
+  });
+
+  it('reads the names of a Google Play app from the snapshot it already loads', async () => {
+    const findFirst = jest.fn().mockResolvedValue({
+      capturedAt: D0,
+      title: 'Free Fire',
+      summary: null,
+      description: 'Battle royale.',
+      ratingAvg: 4.6,
+      ratingCount: 5000,
+      storeUpdatedAt: D0,
+      raw: { developer: 'Garena' },
+    });
+    const { loader } = buildLoader({
+      store: 'GOOGLE_PLAY',
+      snapshotFindFirst: findFirst,
+    });
+    const context = await loader.load('app-1');
+
+    expect(context.ownNames).toEqual(['Garena', 'com', 'dts', 'freefireth']);
+    expect(findFirst).toHaveBeenCalledTimes(1);
+  });
+
+  it('reads no names for an App Store app', async () => {
+    const { loader } = buildLoader({});
+    const context = await loader.load('app-1');
+
+    expect(context.ownNames).toEqual([]);
   });
 });

@@ -140,7 +140,6 @@ describe('serpEntryRows', () => {
       iconUrl: 'https://icon',
       ratingAvg: 4.5,
       ratingCount: 120,
-      shortDescription: null,
     });
     expect(rows[1]).toEqual({
       keywordId: 'kw1',
@@ -152,34 +151,20 @@ describe('serpEntryRows', () => {
       iconUrl: null,
       ratingAvg: null,
       ratingCount: null,
-      shortDescription: null,
     });
   });
 
-  it('keeps the short description a Google Play result carries', () => {
-    const rows = serpEntryRows('kw1', TODAY, [
-      { storeAppId: 'a', title: 'A', summary: 'Plan your day' },
-      { storeAppId: 'b', title: 'B' },
-    ]);
-
-    expect(rows.map((row) => row.shortDescription)).toEqual([
-      'Plan your day',
-      null,
-    ]);
-  });
-
-  it('leaves the short description of an App Store shaped result null', () => {
-    const rows = serpEntryRows('kw1', TODAY, [
+  it('stores no text a google play search shows beside a title', () => {
+    const [row] = serpEntryRows('kw1', TODAY, [
       {
-        storeAppId: '42',
-        title: 'Result',
-        developer: 'Dev Co',
-        ratingAvg: 4,
-        ratingCount: 10,
+        storeAppId: 'a',
+        title: 'Word Puzzle',
+        listingText: 'Take your mind on an exotic journey ...',
       },
     ]);
 
-    expect(rows[0].shortDescription).toBeNull();
+    expect(row).not.toHaveProperty('shortDescription');
+    expect(JSON.stringify(row)).not.toContain('exotic journey');
   });
 });
 
@@ -260,16 +245,42 @@ describe('SerpCapture', () => {
       });
     });
 
-    it('keeps the count unknown when a store without retries answers empty first', async () => {
+    it('confirms a first empty google play answer with one more ask', async () => {
       const { capture, search } = setup();
       search.mockResolvedValue([]);
 
       expect(
         await settled(capture.search(keyword(Store.GOOGLE_PLAY), false)),
       ).toEqual({
+        value: { results: [], resultCount: 0 },
+      });
+      expect(search).toHaveBeenCalledTimes(2);
+    });
+
+    it('keeps the count unknown when the google play confirmation fails', async () => {
+      const { capture, search } = setup();
+      search
+        .mockResolvedValueOnce([])
+        .mockRejectedValueOnce(new Error('socket hang up'));
+
+      expect(
+        await settled(capture.search(keyword(Store.GOOGLE_PLAY), false)),
+      ).toEqual({
         value: { results: [], resultCount: null },
       });
-      expect(search).toHaveBeenCalledTimes(1);
+      expect(search).toHaveBeenCalledTimes(2);
+    });
+
+    it('answers the results of a google play confirmation that lists apps', async () => {
+      const { capture, search } = setup();
+      const results = items(3);
+      search.mockResolvedValueOnce([]).mockResolvedValueOnce(results);
+
+      expect(
+        await settled(capture.search(keyword(Store.GOOGLE_PLAY), false)),
+      ).toEqual({
+        value: { results, resultCount: 3 },
+      });
     });
 
     it('asks again and leaves an answer that stays empty to the queue', async () => {

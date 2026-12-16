@@ -14,6 +14,7 @@ import { seedCookies } from "./routes.mts";
 import {
   SERP_HISTORY_DAYS,
   SERP_PLAY_AVERAGE,
+  SERP_STALE_DAY,
   SERP_TRACKABLE,
 } from "./serp-history.mts";
 import { expect, test } from "./session.mts";
@@ -172,17 +173,17 @@ test("exporting downloads the snapshot the sheet shows", async ({ page }) => {
   );
   const lines = readFileSync(await download.path(), "utf8").split("\r\n");
   expect(lines[0]).toBe(
-    "﻿keyword,capturedOn,position,app,developer,rating,ratings,role,storeAppId,previousPosition,subtitle,keywordIn,shortDescription",
+    "﻿keyword,capturedOn,position,app,developer,rating,ratings,role,storeAppId,previousPosition,subtitle,keywordIn,shortDescription,shortDescriptionSeenOn",
   );
   expect(lines).toHaveLength(7);
   expect(lines[3]).toMatch(
-    /^focus timer,\d{4}-\d{2}-\d{2},3,Focus Timer,Focus Labs,4\.8,24000,you,123456789,,Focus timer for deep work,Title and subtitle,$/,
+    /^focus timer,\d{4}-\d{2}-\d{2},3,Focus Timer,Focus Labs,4\.8,24000,you,123456789,,Focus timer for deep work,Title and subtitle,,$/,
   );
   expect(lines[4]).toMatch(
-    /,4,Rival Focus,Rival Labs,4\.5,12000,competitor,comp-store,,Timer for long sessions,Split across title and subtitle,$/,
+    /,4,Rival Focus,Rival Labs,4\.5,12000,competitor,comp-store,,Timer for long sessions,Split across title and subtitle,,$/,
   );
   expect(lines[5]).toMatch(
-    /,5,Newcomer Timer,,,,other,stranger-store,,,Not in the title \(subtitle not known\),$/,
+    /,5,Newcomer Timer,,,,other,stranger-store,,,Not in the title \(subtitle not known\),,$/,
   );
 });
 
@@ -200,8 +201,8 @@ test("exports every position of a deep day with its earlier position", async ({
 
   const lines = readFileSync(await download.path(), "utf8").split("\r\n");
   expect(lines).toHaveLength(51);
-  expect(lines[2]).toMatch(/,2,Study Timer & Focus,.*,4,,Title,$/);
-  expect(lines[3]).toMatch(/,3,Study Timer Plus,.*,,,Title,$/);
+  expect(lines[2]).toMatch(/,2,Study Timer & Focus,.*,4,,Title,,$/);
+  expect(lines[3]).toMatch(/,3,Study Timer Plus,.*,,,Title,,$/);
 });
 
 test("a read that fails stays inside the sheet and retry loads it", async ({
@@ -411,10 +412,11 @@ async function servePlay(
   );
 }
 
-const beforeShortDescriptions = (entry: SerpEntryItem): SerpEntryItem => ({
+const withoutShortDescriptions = (entry: SerpEntryItem): SerpEntryItem => ({
   ...entry,
   shortDescription: undefined,
   shortDescriptionSegments: undefined,
+  shortDescriptionSeenOn: undefined,
   placement:
     entry.titleMatch === "phrase" || entry.titleMatch === "words"
       ? "title"
@@ -532,26 +534,31 @@ test.describe("where the keyword sits", () => {
     test("says where each app puts the keyword", async ({ page }) => {
       const sheet = await openPlay(page);
 
-      await expect(rowAt(sheet, 1)).toContainText(
-        "Keyword in Title and short description",
-      );
+      await expect(rowAt(sheet, 1)).toContainText("Keyword in Title");
+      await expect(rowAt(sheet, 1)).not.toContainText("not known");
       await expect(rowAt(sheet, 2)).toContainText(
         "Keyword in Short description",
       );
       await expect(rowAt(sheet, 3)).toContainText(
         "Keyword in Split across title and short description",
       );
-      await expect(rowAt(sheet, 4)).toContainText("Keyword in Title");
-      await expect(rowAt(sheet, 4)).not.toContainText("not known");
+      await expect(rowAt(sheet, 4)).toContainText(
+        "Keyword in Title and short description",
+      );
       await expect(rowAt(sheet, 5)).toContainText("Keyword in Neither");
     });
 
-    test("shows the short description with the keyword marked", async ({
+    test("shows the short description of your app and competitors with the keyword marked", async ({
       page,
     }) => {
       const sheet = await openPlay(page);
 
-      await expect(rowAt(sheet, 1)).toContainText("for study sessions");
+      await expect(rowAt(sheet, 4)).toContainText("for study sessions");
+      await expect(rowAt(sheet, 1)).not.toContainText("for study sessions");
+      await expect(rowAt(sheet, 1).locator("mark")).toHaveText([
+        "Pomodoro",
+        "Timer",
+      ]);
       await expect(rowAt(sheet, 2).locator("mark")).toHaveText([
         "pomodoro (in short description)",
         "timer (in short description)",
@@ -585,6 +592,30 @@ test.describe("where the keyword sits", () => {
       await expect(outlierIn(rowAt(sheet, 5))).toHaveCount(0);
     });
 
+    test("shows the short description the store gave for an app you do not follow, with its day", async ({
+      page,
+    }) => {
+      const sheet = await openPlay(page);
+
+      await expect(rowAt(sheet, 8)).toContainText(
+        `with focus music · as of ${formatDayMonth(SERP_HISTORY_DAYS[1])}`,
+      );
+      await expect(rowAt(sheet, 8).locator("mark")).toHaveText([
+        "Pomodoro (in short description)",
+        "timer (in short description)",
+      ]);
+      await expect(rowAt(sheet, 4)).not.toContainText("as of");
+    });
+
+    test("judges an app you do not follow as neither without marking it an outlier", async ({
+      page,
+    }) => {
+      const sheet = await openPlay(page);
+
+      await expect(rowAt(sheet, 9)).toContainText("Keyword in Neither");
+      await expect(outlierIn(rowAt(sheet, 9))).toHaveCount(0);
+    });
+
     test("says when the short description is not known", async ({ page }) => {
       const sheet = await openPlay(page);
 
@@ -594,15 +625,15 @@ test.describe("where the keyword sits", () => {
       await expect(outlierIn(rowAt(sheet, 6))).toHaveCount(0);
     });
 
-    test("reads a day captured before short descriptions were kept", async ({
+    test("reads a day before any short description was known", async ({
       page,
     }) => {
-      await servePlay(page, beforeShortDescriptions);
+      await servePlay(page, withoutShortDescriptions);
       const sheet = await openPlay(page);
       const summary = sheet.locator("dl");
 
-      await expect(rowAt(sheet, 1)).toContainText("Keyword in Title");
-      await expect(rowAt(sheet, 1)).not.toContainText("for study sessions");
+      await expect(rowAt(sheet, 4)).toContainText("Keyword in Title");
+      await expect(rowAt(sheet, 4)).not.toContainText("for study sessions");
       await expect(rowAt(sheet, 5)).toContainText(
         "Not in the title, short description not known",
       );
@@ -623,14 +654,16 @@ test.describe("where the keyword sits", () => {
         summary.getByText("in the title", { exact: true }),
       ).toBeVisible();
       await expect(
-        summary.getByText("2 of 4 in the short description", { exact: true }),
+        summary.getByText("3 of 6 in the short description", { exact: true }),
       ).toBeVisible();
 
       await summary
         .getByRole("button", { name: "About where the keyword sits" })
         .click();
       const tip = page.getByRole("dialog", { name: "Where the keyword sits" });
-      await expect(tip).toHaveAccessibleDescription(/long description/);
+      await expect(tip).toHaveAccessibleDescription(
+        /captured listings of your apps and competitors, and for other apps from the store details.*long description/,
+      );
       await expect(
         tip.getByRole("link", { name: "Read about outliers" }),
       ).toHaveAttribute(
@@ -650,13 +683,19 @@ test.describe("where the keyword sits", () => {
       ]);
 
       const lines = readFileSync(await download.path(), "utf8").split("\r\n");
-      expect(lines[0].endsWith(",keywordIn,shortDescription")).toBe(true);
-      expect(lines[1]).toMatch(
-        /,Pomodoro Timer 1,.*,Title and short description,Pomodoro timer for study sessions$/,
+      expect(
+        lines[0].endsWith(",shortDescription,shortDescriptionSeenOn"),
+      ).toBe(true);
+      expect(lines[1]).toMatch(/,Pomodoro Timer 1,.*,Title,,$/);
+      expect(lines[4]).toMatch(
+        /,Pomodoro Timer 4,.*,Title and short description,Pomodoro timer for study sessions,$/,
       );
       expect(lines[6]).toMatch(
-        /,Not in the title \(short description not known\),$/,
+        /,Not in the title \(short description not known\),,$/,
       );
+      expect(
+        lines[8].endsWith(`with focus music,${SERP_HISTORY_DAYS[1]}`),
+      ).toBe(true);
     });
 
     test("fits a 375 px screen without sideways scrolling", async ({
@@ -736,7 +775,7 @@ test("says the store lists no apps when the newest check listed none", async ({
   await expect(sheet.getByText("Not in the top 200")).toHaveCount(0);
 });
 
-test("an older captured day beside a newer check claims no position", async ({
+test("an older captured day beside a newer check names that check and claims no position", async ({
   page,
   context,
 }) => {
@@ -749,7 +788,15 @@ test("an older captured day beside a newer check claims no position", async ({
   const sheet = serpSheet(page);
   await expect(sheet.getByText("Productivity App").first()).toBeVisible();
   await expect(
-    sheet.getByText("The store lists no apps for this search"),
+    sheet.getByText(
+      `The store lists no apps for this search on ${formatDay(SERP_HISTORY_DAYS[0])}. The results below are from ${formatDay(SERP_STALE_DAY)}.`,
+      { exact: true },
+    ),
+  ).toBeVisible();
+  await expect(
+    sheet.getByText("The store lists no apps for this search", {
+      exact: true,
+    }),
   ).toHaveCount(0);
   await expect(sheet.getByText("Not in the top 200")).toHaveCount(0);
 });

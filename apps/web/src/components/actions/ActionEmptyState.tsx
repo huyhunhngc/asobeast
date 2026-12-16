@@ -3,9 +3,10 @@
 import { ACTION_RULES } from "@asobeast/shared";
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
-import { formatDateTime } from "@/lib/format";
 import { GenerateNowButton } from "./GenerateNowButton";
 import { NumberedSteps } from "./NumberedSteps";
+import { PhraseText } from "@/components/layout/LocalTime";
+import { momentPart } from "@/lib/moment-phrase";
 
 const HOW_THE_QUEUE_IS_MADE = [
   `After each daily run, ${ACTION_RULES.length} fixed rules read your rankings, listing, reviews and store funnel.`,
@@ -57,7 +58,11 @@ export function ActionEmptyState({
     <EmptyState
       className="py-8"
       title="Nothing to do right now"
-      body={`Last generated ${formatDateTime(generatedAt)}.`}
+      body={
+        <PhraseText
+          phrase={["Last generated ", momentPart(generatedAt), "."]}
+        />
+      }
       action={<GenerateNowButton generatedAt={generatedAt} />}
     />
   );

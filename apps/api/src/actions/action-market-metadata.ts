@@ -1,23 +1,27 @@
 import {
-  KeywordCoverageRow,
-  MetadataAuditResult,
   MetadataFieldAudit,
   TrackedKeywordItem,
   UnknownStorefrontError,
 } from '@asobeast/shared';
+import type { ActionCoverageRow } from '../metadata/listing-audit-builder';
 import { MissingListingError } from '../apps/missing-listing';
-import { PrismaService } from '../prisma/prisma.service';
+import { KeywordPlacements } from '../metadata/keyword-placements';
+import type { ActionsMetadataAudit } from '../metadata/metadata.service';
 
 export interface ActionMarketMetadata {
   country: string;
-  coverage: KeywordCoverageRow[];
+  coverage: ActionCoverageRow[];
   fields: MetadataFieldAudit[];
+  placements: KeywordPlacements;
+  subtitleUnread: boolean;
 }
 
 export interface ActionListings {
   country: string;
-  coverage: KeywordCoverageRow[];
+  coverage: ActionCoverageRow[];
   metadataFields: MetadataFieldAudit[];
+  placements: KeywordPlacements;
+  subtitleUnread: boolean;
   marketMetadata: ActionMarketMetadata[];
 }
 
@@ -40,6 +44,8 @@ export function appListings(app: ActionListings): ActionMarketMetadata[] {
       country: app.country,
       coverage: app.coverage,
       fields: app.metadataFields,
+      placements: app.placements,
+      subtitleUnread: app.subtitleUnread,
     },
     ...app.marketMetadata,
   ];
@@ -54,39 +60,19 @@ function isUnreadableMarket(error: unknown): boolean {
 
 export async function auditMarkets(
   countries: readonly string[],
-  audit: (country: string) => Promise<MetadataAuditResult>,
+  audit: (country: string) => Promise<ActionsMetadataAudit>,
   onSkip: (country: string, error: unknown) => void,
 ): Promise<ActionMarketMetadata[]> {
   const markets: ActionMarketMetadata[] = [];
   for (const country of countries) {
     try {
-      const { coverage, fields } = await audit(country);
-      markets.push({ country, coverage, fields });
+      const { coverage, fields, placements, subtitleUnread } =
+        await audit(country);
+      markets.push({ country, coverage, fields, placements, subtitleUnread });
     } catch (error) {
       if (!isUnreadableMarket(error)) throw error;
       onSkip(country, error);
     }
   }
   return markets;
-}
-
-export async function loadHeldLintFingerprints(
-  prisma: PrismaService,
-  appIds: readonly string[],
-): Promise<Map<string, Set<string>>> {
-  const rows = await prisma.actionItem.findMany({
-    where: {
-      appId: { in: [...appIds] },
-      rule: 'metadata.fix_lint',
-      status: { not: 'RESOLVED' },
-    },
-    select: { appId: true, fingerprint: true },
-  });
-  const held = new Map<string, Set<string>>();
-  for (const row of rows) {
-    const fingerprints = held.get(row.appId) ?? new Set<string>();
-    fingerprints.add(row.fingerprint);
-    held.set(row.appId, fingerprints);
-  }
-  return held;
 }

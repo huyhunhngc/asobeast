@@ -7,6 +7,7 @@ import {
   askAgainWhileEmpty,
   confirmEmptyAnswer,
   EMPTY_ANSWER_RETRIES,
+  EMPTY_SEARCH_CONFIRMATIONS,
   isImplausiblyEmpty,
   settleOnLastAttempt,
 } from '../store-providers/result-plausibility';
@@ -29,7 +30,6 @@ export interface SerpEntryRow {
   iconUrl: string | null;
   ratingAvg: number | null;
   ratingCount: number | null;
-  shortDescription: string | null;
 }
 
 export function positionsByStoreAppId(
@@ -96,7 +96,6 @@ export function serpEntryRows(
     iconUrl: item.iconUrl ?? null,
     ratingAvg: item.ratingAvg ?? null,
     ratingCount: item.ratingCount ?? null,
-    shortDescription: item.summary ?? null,
   }));
 }
 
@@ -183,8 +182,10 @@ export class SerpCapture {
     keyword: KeywordScope,
     ask: () => Promise<SearchItem[]>,
   ): Promise<SerpAnswer> {
-    const retries = EMPTY_ANSWER_RETRIES[keyword.store];
-    const { confirmed, results } = await confirmEmptyAnswer(ask, retries);
+    const { confirmed, results } = await confirmEmptyAnswer(
+      ask,
+      EMPTY_SEARCH_CONFIRMATIONS[keyword.store],
+    );
     if (results.length > 0) return answerOf(results);
     if (confirmed) return { results: [], resultCount: 0 };
     this.logger.warn(

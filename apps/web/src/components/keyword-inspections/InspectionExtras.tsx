@@ -4,7 +4,8 @@ import type {
   KeywordInspectionSummary,
 } from "@asobeast/shared";
 import { useZoneThresholds } from "@/components/keywords/use-zone-thresholds";
-import { formatDateTime, formatList } from "@/lib/format";
+import { LocalTime } from "@/components/layout/LocalTime";
+import { formatList } from "@/lib/format";
 import { ZONE_LABELS, zoneMeaning, zoneOf } from "@/lib/keyword-zones";
 import {
   autocompleteLine,
@@ -67,7 +68,8 @@ function InspectionDelta({
         Since the previous inspection
       </h3>
       <p>
-        <span>{`Since ${formatDateTime(previous.completedAt)}`}</span>
+        <span>Since </span>
+        <LocalTime value={previous.completedAt} />
         {moves.map((move) => (
           <span key={move.verb}>
             <span> · </span>

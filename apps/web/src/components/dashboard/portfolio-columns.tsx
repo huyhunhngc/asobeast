@@ -17,12 +17,12 @@ import {
   type SortableColumn,
 } from "@/components/data-table/SortableHeader";
 import type { DataTableFeatures } from "@/components/data-table/table-features";
+import { LocalTime } from "@/components/layout/LocalTime";
 import { Badge } from "@/components/ui/badge";
 import { TrendChip } from "@/components/ui/delta-chip";
 import { GradedNumber } from "@/components/ui/graded";
 import { Separated } from "@/components/ui/separated";
 import {
-  formatDate,
   formatNumber,
   formatRating,
   pluralize,
@@ -297,9 +297,11 @@ export const portfolioColumns = columnHelper.columns([
       <SortableHeader column={column} label="Last collected" />
     ),
     cell: ({ row }) => (
-      <span className="whitespace-nowrap">
-        {formatDate(row.original.app.lastCapturedAt)}
-      </span>
+      <LocalTime
+        value={row.original.app.lastCapturedAt}
+        form="date"
+        className="whitespace-nowrap"
+      />
     ),
   }),
   columnHelper.display({
@@ -310,6 +312,7 @@ export const portfolioColumns = columnHelper.columns([
       <DeleteAppMenu
         id={row.original.app.id}
         name={row.original.app.name ?? "Untitled app"}
+        folderId={row.original.app.folderId}
       />
     ),
   }),

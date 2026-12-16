@@ -25,7 +25,7 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup
-      - uses: rharkor/caching-for-turbo@760158c05c47e7a764f78e9a22ca3b5a6ed8c52e # v2.5.2
+      - uses: rharkor/caching-for-turbo@74fd4fd6e8e7771af315fea79708a924fa9107f5 # v2.5.4
         with:
           server-port: 0
       - run: pnpm turbo run lint build test:cov
@@ -34,6 +34,8 @@ jobs:
       - run: pnpm check:compose-env
       - run: pnpm check:compose-mounts
       - run: pnpm check:compose-web-origin
+      - run: pnpm check:compose-redis
+      - run: pnpm check:compose-postgres
       - run: pnpm check:env-documented
       - run: pnpm check:image-defaults
       - run: pnpm check:playwright-image
@@ -42,7 +44,7 @@ jobs:
       - name: Summarize coverage
         if: always()
         run: |
-          for report in apps/api/coverage apps/web/coverage apps/mcp/coverage packages/shared/coverage packages/mcp-tools/coverage; do
+          for report in apps/api/coverage apps/web/coverage apps/mcp/coverage packages/shared/coverage packages/mcp-tools/coverage packages/messages/coverage; do
             summary="${report}/coverage-summary.json"
             test -f "${summary}" || continue
             echo "### ${report}" >> "$GITHUB_STEP_SUMMARY"
@@ -61,7 +63,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3]
+        shard: [1, 2, 3, 4]
     services:
       postgres:
         image: postgres:18-alpine
@@ -94,7 +96,7 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/setup
       - run: pnpm --filter api run db:deploy
-      - run: pnpm --filter api test:e2e --shard=${{ matrix.shard }}/3
+      - run: pnpm --filter api test:e2e --shard=${{ matrix.shard }}/4
 
   e2e:
     needs: e2e-shard
@@ -183,7 +185,7 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup
-      - uses: rharkor/caching-for-turbo@760158c05c47e7a764f78e9a22ca3b5a6ed8c52e # v2.5.2
+      - uses: rharkor/caching-for-turbo@74fd4fd6e8e7771af315fea79708a924fa9107f5 # v2.5.4
         with:
           server-port: 0
       - run: pnpm --filter api run db:deploy
@@ -307,7 +309,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
-      DATABASE_URL: postgresql://asobeast:asobeast@localhost:5433/asobeast_bench
+      DATABASE_URL: postgresql://asobeast:asobeast@localhost:5434/asobeast_bench
       AUTH_SECRET: test-secret-test-secret-test-secret-0123456789
       POSTGRES_PASSWORD: asobeast
       BENCH_MAX_FANOUT_MS: "60000"
@@ -406,13 +408,15 @@ jobs:
       matrix:
         include:
           - suite: app-1
-            projects: --project=app --shard=1/4
+            projects: --project=app --shard=1/5
           - suite: app-2
-            projects: --project=app --shard=2/4
+            projects: --project=app --shard=2/5
           - suite: app-3
-            projects: --project=app --shard=3/4
+            projects: --project=app --shard=3/5
           - suite: app-4
-            projects: --project=app --shard=4/4
+            projects: --project=app --shard=4/5
+          - suite: app-5
+            projects: --project=app --shard=5/5
           - suite: states
             projects: --project=actions-double-click
           - suite: webkit
@@ -489,6 +493,10 @@ jobs:
           for service in postgres redis api web; do
             uid="$(docker compose -p asobeast exec -T "$service" awk '/^Uid:/{print $2}' /proc/1/status)"
             test "$uid" -ne 0
+          done
+          for setting in "appendonly yes" "appendfsync everysec" "maxmemory-policy noeviction"; do
+            set -- $setting
+            test "$(docker compose -p asobeast exec -T redis redis-cli CONFIG GET "$1" | tail -n 1)" = "$2"
           done
       - uses: ./.github/actions/setup
       - run: pnpm build:packages

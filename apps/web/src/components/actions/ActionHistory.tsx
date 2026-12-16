@@ -1,8 +1,10 @@
 import type { ActionEventItem } from "@asobeast/shared";
-import { formatDateTime } from "@/lib/format";
+import { LocalTime } from "@/components/layout/LocalTime";
+import { useViewerZone } from "@/lib/use-viewer-zone";
 import { historyEntries } from "./action-history";
 
 export function ActionHistory({ events }: { events: ActionEventItem[] }) {
+  const zone = useViewerZone();
   if (events.length === 0) {
     return (
       <p className="text-body text-muted-foreground">
@@ -13,7 +15,7 @@ export function ActionHistory({ events }: { events: ActionEventItem[] }) {
 
   return (
     <ol className="flex list-none flex-col gap-3 p-0">
-      {historyEntries(events).map((entry) => (
+      {historyEntries(events, zone).map((entry) => (
         <li key={entry.id} className="flex flex-col gap-0.5">
           <span className="text-body font-medium">
             {entry.label}
@@ -25,8 +27,7 @@ export function ActionHistory({ events }: { events: ActionEventItem[] }) {
             ) : null}
           </span>
           <span className="text-caption text-muted-foreground">
-            <time dateTime={entry.date}>{formatDateTime(entry.date)}</time> ·{" "}
-            {entry.actor}
+            <LocalTime value={entry.date} /> · {entry.actor}
           </span>
         </li>
       ))}

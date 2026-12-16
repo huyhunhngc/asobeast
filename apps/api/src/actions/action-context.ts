@@ -9,17 +9,17 @@ import {
   AuditCheckStatus,
   ChangeField,
   DailyBudget,
-  isChangeField,
-  KeywordCoverageRow,
   MetadataFieldAudit,
   Store,
   TrackedKeywordItem,
   visibility,
 } from '@asobeast/shared';
+import type { ActionCoverageRow } from '../metadata/listing-audit-builder';
 import { AUDIT_FACTOR_LABELS } from '../audit/rubric';
 import { Env } from '../config/env';
 import { PrismaService } from '../prisma/prisma.service';
 import { KeywordsService } from '../keywords/keywords.service';
+import { KeywordPlacements } from '../metadata/keyword-placements';
 import { MetadataService } from '../metadata/metadata.service';
 import { SerpSnapshotDay } from '../rankings/serp-movers';
 import { serpVolatilities } from '../keywords/keyword-volatility';
@@ -32,14 +32,33 @@ import {
   homeKeywordIds,
   loadCompetitorRows,
 } from './action-competitors';
-import { HOME_EVENTS, HOME_LISTING } from '../apps/listing';
+import { HOME_LISTING } from '../apps/listing';
+import {
+  ChangeEventRow,
+  changeEventsOf,
+  loadChangeEventRows,
+} from './action-change-events';
+import {
+  type MarketCapture,
+  type Release,
+  releasesSince,
+} from '../apps/release-attribution';
 import { TOP_TEN_ROWS } from '../rankings/top-ten';
 import {
   ActionMarketMetadata,
   auditMarkets,
-  loadHeldLintFingerprints,
   metadataMarkets,
 } from './action-market-metadata';
+import { loadHeldFingerprints } from './held-fingerprints';
+import {
+  KeywordFieldSave,
+  loadKeywordFieldSaves,
+} from './action-keyword-field-saves';
+import { KEYWORD_FIELD_RELEASE_DAYS } from './rules/indexed-changes';
+import { AnchorsByFingerprint, loadAnchors } from './action-anchors';
+import { loadReviewCaptureStarts } from './action-review-capture';
+import { loadRevisionChanges } from './action-search-changes';
+import { loadMarketRatings } from './action-market-ratings';
 
 export interface ActionAuditCheck {
   id: string;
@@ -68,6 +87,8 @@ export interface ActionAuditSnapshot {
 export interface ActionRankingDay {
   date: string;
   position: number | null;
+  depth?: number;
+  resultCount?: number | null;
 }
 
 export interface ActionVisibilityPoint {
@@ -77,6 +98,7 @@ export interface ActionVisibilityPoint {
 
 export interface ActionChangeEvent {
   field: ChangeField;
+  country: string;
   capturedAt: Date;
 }
 
@@ -92,8 +114,10 @@ export interface ActionReview {
 }
 
 interface DerivedMetadata {
-  coverage: KeywordCoverageRow[];
+  coverage: ActionCoverageRow[];
   fields: MetadataFieldAudit[];
+  placements: KeywordPlacements;
+  subtitleUnread: boolean;
   markets: ActionMarketMetadata[];
 }
 
@@ -103,14 +127,26 @@ export interface ActionContextApp {
   store: Store;
   storeAppId: string;
   country: string;
+  defaultLocalization: string | null;
+  recordedLocalizations: ReadonlySet<string>;
+  delisted: boolean;
+  unlistedMarkets: ReadonlySet<string>;
   trackedKeywords: TrackedKeywordItem[];
   keywordsByCountry: Map<string, TrackedKeywordItem[]>;
-  coverage: KeywordCoverageRow[];
+  coverage: ActionCoverageRow[];
   metadataFields: MetadataFieldAudit[];
+  placements: KeywordPlacements;
+  subtitleUnread: boolean;
   marketMetadata: ActionMarketMetadata[];
   heldLintFingerprints: ReadonlySet<string>;
+  heldCappedFingerprints: ReadonlySet<string>;
+  storedThemes: ReadonlySet<string>;
+  declinedKeywordFingerprints: ReadonlySet<string>;
+  movedKeywordFingerprints: ReadonlySet<string>;
+  anchors: AnchorsByFingerprint;
   audit: ActionAuditSnapshot | null;
   changeEvents: ActionChangeEvent[];
+  keywordFieldSaves: readonly KeywordFieldSave[];
   visibilityByCountry: Map<string, ActionVisibilityPoint[]>;
   rankingDaysByKeyword: Map<string, ActionRankingDay[]>;
   serpDaysByKeyword: Map<string, SerpSnapshotDay[]>;
@@ -120,9 +156,12 @@ export interface ActionContextApp {
   competitorChanges: ActionCompetitorChange[];
   competitorRankingDays: Map<string, ActionRankingDay[]>;
   reviews: ActionReview[];
+  reviewsCapturedSince: Date | null;
   latestVersion: string | null;
   previousVersion: string | null;
   latestStoreUpdatedAt: Date | null;
+  releases: Release[];
+  marketRatings: MarketCapture[];
   competitorUpdatedAt: Date[];
   funnel: ActionFunnel;
 }
@@ -133,6 +172,7 @@ export interface ActionContext {
   budget: DailyBudget;
   reviewScoreMax: number;
   rankDropThreshold: number;
+  searchRevisionChanges: ReadonlyMap<Store, readonly Date[]>;
 }
 
 export const CONTEXT_WINDOW_DAYS = 35;
@@ -158,11 +198,13 @@ interface RankingRow {
   keywordId: string;
   date: Date;
   position: number | null;
+  depth: number;
+  resultCount?: number | null;
 }
 
 const dateKey = (date: Date): string => date.toISOString().slice(0, 10);
 
-const messageOf = (error: unknown): string =>
+export const messageOf = (error: unknown): string =>
   error instanceof Error ? error.message : String(error);
 
 const daysAgo = (now: Date, days: number): Date =>
@@ -236,7 +278,7 @@ function groupBy<T, K>(rows: T[], key: (row: T) => K): Map<K, T[]> {
   return grouped;
 }
 
-function visibilitySeries(
+export function visibilitySeries(
   keywords: TrackedKeywordItem[],
   rankings: RankingRow[],
 ): ActionVisibilityPoint[] {
@@ -275,15 +317,26 @@ export class ActionContextLoader {
     private readonly funnels: ActionFunnelReader,
   ) {}
 
-  async load(budget: DailyBudget, now: Date): Promise<ActionContext> {
+  async load(
+    budget: DailyBudget,
+    now: Date,
+    onlyAppIds?: readonly string[],
+  ): Promise<ActionContext> {
     const apps = await this.prisma.app.findMany({
-      where: { isCompetitor: false },
+      where: {
+        isCompetitor: false,
+        ...(onlyAppIds ? { id: { in: [...onlyAppIds] } } : {}),
+      },
       select: {
         id: true,
         name: true,
         store: true,
         storeAppId: true,
         country: true,
+        delistedAt: true,
+        unlistedMarkets: true,
+        defaultLocalization: true,
+        appLocalizations: { select: { localization: true } },
         competitors: { select: { id: true, storeAppId: true, name: true } },
       },
       orderBy: { createdAt: 'asc' },
@@ -299,6 +352,7 @@ export class ActionContextLoader {
       rankDropThreshold: this.config.get('ALERT_RANK_DROP_THRESHOLD', {
         infer: true,
       }),
+      searchRevisionChanges: new Map(),
     };
     if (apps.length === 0) return base;
 
@@ -306,69 +360,83 @@ export class ActionContextLoader {
     const from = daysAgo(now, CONTEXT_WINDOW_DAYS);
     const serpFrom = daysAgo(now, CONTEXT_SERP_WINDOW_DAYS);
 
-    const [rankings, changeEvents, reviews, auditScores, snapshots, heldLint] =
-      await Promise.all([
-        this.prisma.keywordRanking.findMany({
-          where: { appId: { in: appIds }, date: { gte: from } },
-          select: {
-            appId: true,
-            keywordId: true,
-            date: true,
-            position: true,
-          },
-          orderBy: { date: 'asc' },
-        }),
-        this.prisma.changeEvent.findMany({
-          where: {
-            appId: { in: appIds },
-            ...HOME_EVENTS,
-            capturedAt: { gte: from },
-          },
-          select: { appId: true, field: true, capturedAt: true },
-          orderBy: { capturedAt: 'asc' },
-        }),
-        this.prisma.review.findMany({
-          where: {
-            appId: { in: appIds },
-            OR: [
-              { reviewedAt: { gte: from } },
-              { reviewedAt: null, createdAt: { gte: from } },
-            ],
-          },
-          select: {
-            id: true,
-            appId: true,
-            score: true,
-            title: true,
-            text: true,
-            version: true,
-            reviewedAt: true,
-            repliedAt: true,
-            replyCheckedAt: true,
-          },
-          orderBy: { reviewedAt: 'desc' },
-        }),
-        this.prisma.auditScore.findMany({
-          where: { appId: { in: appIds } },
-          orderBy: { date: 'desc' },
-          distinct: ['appId'],
-        }),
-        this.prisma.appSnapshot.findMany({
-          where: {
-            appId: { in: appIds },
-            ...HOME_LISTING,
-            capturedAt: { gte: from },
-          },
-          select: {
-            appId: true,
-            version: true,
-            capturedAt: true,
-            storeUpdatedAt: true,
-          },
-          orderBy: { capturedAt: 'desc' },
-        }),
-        loadHeldLintFingerprints(this.prisma, appIds),
-      ]);
+    const [
+      rankings,
+      changeEvents,
+      reviews,
+      auditScores,
+      snapshots,
+      marketsByApp,
+      held,
+      searchRevisionChanges,
+      keywordFieldSaves,
+      anchors,
+      reviewCaptureStarts,
+    ] = await Promise.all([
+      this.prisma.keywordRanking.findMany({
+        where: { appId: { in: appIds }, date: { gte: from } },
+        select: {
+          appId: true,
+          keywordId: true,
+          date: true,
+          position: true,
+          depth: true,
+          resultCount: true,
+        },
+        orderBy: { date: 'asc' },
+      }),
+      loadChangeEventRows(this.prisma, appIds, from),
+      this.prisma.review.findMany({
+        where: {
+          appId: { in: appIds },
+          OR: [
+            { reviewedAt: { gte: from } },
+            { reviewedAt: null, createdAt: { gte: from } },
+          ],
+        },
+        select: {
+          id: true,
+          appId: true,
+          score: true,
+          title: true,
+          text: true,
+          version: true,
+          reviewedAt: true,
+          repliedAt: true,
+          replyCheckedAt: true,
+        },
+        orderBy: { reviewedAt: 'desc' },
+      }),
+      this.prisma.auditScore.findMany({
+        where: { appId: { in: appIds } },
+        orderBy: { date: 'desc' },
+        distinct: ['appId'],
+      }),
+      this.prisma.appSnapshot.findMany({
+        where: {
+          appId: { in: appIds },
+          ...HOME_LISTING,
+          capturedAt: { gte: from },
+        },
+        select: {
+          appId: true,
+          version: true,
+          capturedAt: true,
+          storeUpdatedAt: true,
+        },
+        orderBy: { capturedAt: 'desc' },
+      }),
+      loadMarketRatings(this.prisma, apps, now),
+      loadHeldFingerprints(this.prisma, appIds, now),
+      loadRevisionChanges(this.prisma),
+      loadKeywordFieldSaves(
+        this.prisma,
+        appIds,
+        daysAgo(now, CONTEXT_WINDOW_DAYS + KEYWORD_FIELD_RELEASE_DAYS),
+      ),
+      loadAnchors(this.prisma, appIds),
+      loadReviewCaptureStarts(this.prisma, appIds),
+    ]);
 
     const rankingsByApp = groupBy(rankings, (row) => row.appId);
     const changesByApp = groupBy(changeEvents, (row) => row.appId);
@@ -420,6 +488,7 @@ export class ActionContextLoader {
 
     return {
       ...base,
+      searchRevisionChanges,
       apps: live.map(({ app, tracked, metadata }) =>
         this.buildApp(
           app,
@@ -429,11 +498,20 @@ export class ActionContextLoader {
             rankings: rankingsByApp.get(app.id) ?? [],
             changes: changesByApp.get(app.id) ?? [],
             reviews: reviewsByApp.get(app.id) ?? [],
+            reviewsCapturedSince: reviewCaptureStarts.get(app.id) ?? null,
             audit: auditByApp.get(app.id) ?? null,
             versions: versionsByApp.get(app.id) ?? [],
+            marketRatings: marketsByApp.get(app.id) ?? [],
+            windowFrom: from,
             competitors: competitorRows,
             homeKeywordIds: homeIds.get(app.id) ?? new Set(),
-            heldLint: heldLint.get(app.id) ?? new Set(),
+            heldLint: held.lint.get(app.id) ?? new Set(),
+            heldCapped: held.capped.get(app.id) ?? new Set(),
+            declined: held.declined.get(app.id) ?? new Set(),
+            moved: held.moved.get(app.id) ?? new Set(),
+            themes: held.themes.get(app.id) ?? new Set(),
+            keywordFieldSaves: keywordFieldSaves.get(app.id) ?? [],
+            anchors: anchors.get(app.id) ?? new Map(),
           },
           serpByKeyword,
           volatility,
@@ -452,11 +530,11 @@ export class ActionContextLoader {
         this.keywords.listTracked(app.id, undefined, undefined, {
           brandFacts: true,
         }),
-        this.metadata.audit(app.id, app.country),
+        this.metadata.auditForActions(app.id, app.country),
       ]);
       const markets = await auditMarkets(
         metadataMarkets(app.country, tracked),
-        (country) => this.metadata.audit(app.id, country),
+        (country) => this.metadata.auditForActions(app.id, country),
         (country, error) =>
           this.logger.debug(
             `no ${country} metadata for app ${app.id} in this action run: ${messageOf(error)}`,
@@ -467,6 +545,8 @@ export class ActionContextLoader {
         metadata: {
           coverage: home.coverage,
           fields: home.fields,
+          placements: home.placements,
+          subtitleUnread: home.subtitleUnread,
           markets,
         },
       };
@@ -485,6 +565,10 @@ export class ActionContextLoader {
       store: Store;
       storeAppId: string;
       country: string;
+      delistedAt: Date | null;
+      unlistedMarkets: string[];
+      defaultLocalization: string | null;
+      appLocalizations: Array<{ localization: string }>;
       competitors: Array<{
         id: string;
         storeAppId: string;
@@ -495,8 +579,9 @@ export class ActionContextLoader {
     metadata: DerivedMetadata,
     rows: {
       rankings: RankingRow[];
-      changes: Array<{ field: string; capturedAt: Date }>;
+      changes: ChangeEventRow[];
       reviews: ActionReview[];
+      reviewsCapturedSince: Date | null;
       audit: {
         date: Date;
         overall: number | null;
@@ -509,9 +594,17 @@ export class ActionContextLoader {
         capturedAt: Date;
         storeUpdatedAt: Date | null;
       }>;
+      marketRatings: MarketCapture[];
+      windowFrom: Date;
       competitors: CompetitorRows;
       homeKeywordIds: ReadonlySet<string>;
       heldLint: ReadonlySet<string>;
+      heldCapped: ReadonlySet<string>;
+      declined: ReadonlySet<string>;
+      moved: ReadonlySet<string>;
+      themes: ReadonlySet<string>;
+      keywordFieldSaves: readonly KeywordFieldSave[];
+      anchors: AnchorsByFingerprint;
     },
     serpByKeyword: Map<
       string,
@@ -544,6 +637,8 @@ export class ActionContextLoader {
         (rankingsByKeyword.get(keyword.keywordId) ?? []).map((row) => ({
           date: dateKey(row.date),
           position: row.position,
+          depth: row.depth,
+          resultCount: row.resultCount,
         })),
       );
       const entries = groupBy(
@@ -583,19 +678,28 @@ export class ActionContextLoader {
       store: app.store,
       storeAppId: app.storeAppId,
       country: app.country,
+      defaultLocalization: app.defaultLocalization,
+      recordedLocalizations: new Set(
+        app.appLocalizations.map((row) => row.localization),
+      ),
+      delisted: app.delistedAt !== null,
+      unlistedMarkets: new Set(app.unlistedMarkets),
       trackedKeywords,
       keywordsByCountry,
       coverage: metadata.coverage,
       metadataFields: metadata.fields,
+      placements: metadata.placements,
+      subtitleUnread: metadata.subtitleUnread,
       marketMetadata: metadata.markets,
       heldLintFingerprints: rows.heldLint,
+      heldCappedFingerprints: rows.heldCapped,
+      storedThemes: rows.themes,
+      declinedKeywordFingerprints: rows.declined,
+      movedKeywordFingerprints: rows.moved,
+      anchors: rows.anchors,
       audit: toAuditSnapshot(rows.audit),
-      changeEvents: rows.changes
-        .filter((row) => isChangeField(row.field))
-        .map((row) => ({
-          field: row.field as ChangeField,
-          capturedAt: row.capturedAt,
-        })),
+      changeEvents: changeEventsOf(rows.changes, app.country),
+      keywordFieldSaves: rows.keywordFieldSaves,
       visibilityByCountry,
       rankingDaysByKeyword,
       serpDaysByKeyword,
@@ -612,11 +716,14 @@ export class ActionContextLoader {
         rows.competitors,
       ),
       reviews: rows.reviews,
+      reviewsCapturedSince: rows.reviewsCapturedSince,
       latestVersion: distinctVersions[0] ?? null,
       previousVersion: distinctVersions[1] ?? null,
       latestStoreUpdatedAt:
         rows.versions.find((row) => row.storeUpdatedAt !== null)
           ?.storeUpdatedAt ?? null,
+      releases: releasesSince(rows.versions, rows.windowFrom),
+      marketRatings: rows.marketRatings,
       funnel,
     };
   }

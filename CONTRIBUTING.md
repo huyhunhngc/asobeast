@@ -57,14 +57,14 @@ CI runs it against the Compose stack in `compose-smoke`. Before tagging a releas
 
 ## Continuous integration
 
-`.github/workflows/ci.yml` runs on every pull request. The two end to end suites are sharded: the API suite runs as three `e2e shard N` jobs, each against its own database, and the browser suite as six jobs inside Playwright's container image: four `web-e2e app-N` jobs for the `app` project, one `web-e2e states` job for the `actions` chain, which shares mock state and runs serially, and one `web-e2e webkit` job. The `e2e` and `web-e2e` jobs are gates that need every shard and fail unless each one succeeded; they are the contexts `main` requires. Every job has a `timeout-minutes` set at about twice its expected duration, and ten minutes for the jobs that finish in one or two, so a stalled step fails the job instead of holding the pull request.
+`.github/workflows/ci.yml` runs on every pull request. The two end to end suites are sharded: the API suite runs as four `e2e shard N` jobs, each against its own database, and the browser suite as seven jobs inside Playwright's container image: five `web-e2e app-N` jobs for the `app` project, one `web-e2e states` job for the `actions` chain, which shares mock state and runs serially, and one `web-e2e webkit` job. The `e2e` and `web-e2e` jobs are gates that need every shard and fail unless each one succeeded; they are the contexts `main` requires. Every job has a `timeout-minutes` set at about twice its expected duration, and ten minutes for the jobs that finish in one or two, so a stalled step fails the job instead of holding the pull request.
 
 To run one shard the way CI does:
 
 | Command                                                     | Runs                                                                |
 | ----------------------------------------------------------- | ------------------------------------------------------------------- |
-| `pnpm --filter api test:e2e --shard=1/3`                    | the first third of the API suites                                   |
-| `pnpm --filter web test:e2e --project=app --shard=1/4`      | the first quarter of the `app` project                              |
+| `pnpm --filter api test:e2e --shard=1/4`                    | the first quarter of the API suites                                 |
+| `pnpm --filter web test:e2e --project=app --shard=1/5`      | the first fifth of the `app` project                                |
 | `pnpm --filter web test:e2e --project=actions-double-click` | the `actions` chain                                                 |
 | `pnpm --filter web test:e2e --project=webkit`               | the WebKit hydration sweep (needs `playwright install webkit` once) |
 
@@ -94,7 +94,7 @@ Every fix must include a test that fails before the correction and passes afterw
 
 ### Coverage floors
 
-`pnpm test:cov` measures coverage in `apps/api`, `apps/web`, `apps/mcp`, `packages/shared` and `packages/mcp-tools`, and fails when it drops below the floor a package configures; `apps/mcp` and `packages/mcp-tools` report without a floor. Treat those numbers as a ratchet rather than a target.
+`pnpm test:cov` measures coverage in `apps/api`, `apps/web`, `apps/mcp`, `packages/shared`, `packages/mcp-tools` and `packages/messages`, and fails when it drops below the floor a package configures; `apps/mcp`, `packages/mcp-tools` and `packages/messages` report without a floor. Treat those numbers as a ratchet rather than a target.
 
 - A floor is the coverage that was measured when it was set, minus a point of tolerance, and two points for branches. It is not an aspiration, and writing tests to reach a round number is not the goal.
 - Raising a floor belongs in the pull request that raised the coverage. Do it in the same change, or the next contributor inherits the old number and the gain is given back.
@@ -151,7 +151,7 @@ The hosted service is therefore charged for hosting, never for features. Self-ho
 
 ## Roadmap and compatibility
 
-The compatibility promise of the current major version is the thing to check before you start: the HTTP contract, the `@asobeast/shared` contract types and the MCP tool surface stay compatible throughout a major version. Adding an endpoint, an optional field or a tool is fine. Removing or renaming anything on those three surfaces, or narrowing what a request accepts or a response guarantees, needs the next major version and will not be merged into the current one. Environment variables, the database schema and internal modules sit outside the promise, and schema changes always ship as forward Prisma migrations.
+The compatibility promise of the current major version is the thing to check before you start: the HTTP contract, the `@asobeast/shared` contract types and the MCP tool surface stay compatible throughout a major version. Adding an endpoint, an optional field, a tool or a value of a response enum is fine, and a client skips a value it does not know. Removing or renaming anything on those three surfaces, or narrowing what a request accepts or a response guarantees, needs the next major version and will not be merged into the current one. Environment variables, the database schema and internal modules sit outside the promise, and schema changes always ship as forward Prisma migrations.
 
 Open a feature request issue before a large `feat` so the design is agreed before you write it. An idea that still needs shaping starts in [Ideas](https://github.com/AsoBeast/asobeast/discussions/categories/ideas), and a question about how the code works goes to [Q&A](https://github.com/AsoBeast/asobeast/discussions/categories/q-a).
 
@@ -200,6 +200,50 @@ Two passes run before the release pull request is merged:
 
 1. **Full code review.** Run the same review a pull request gets, the `agent-skills` review and `/open-code-review:review`, over everything merged since the last tag.
 2. **Regression testing with manual QA.** Use the product as a real user across every area, on a disposable stack, with the `dogfood` and `playwright-cli` skills. File each verified failure as an issue and fix it before the release ships. Each fix goes through the pull request flow above, reviews included, and the regression pass runs again over the areas the fixes touched.
+
+### Scale benchmark
+
+The scale benchmark seeds a synthetic, production-like dataset at size S, M or L and times the product against it: every read route the web app calls, first with stale and then with fresh planner statistics, the daily jobs, the key pages in a browser and one fault case where the database stops answering. Route and job budgets live in `apps/api/test/bench/budgets/budgets.json`; page times are reported, not budgeted.
+
+M runs every Wednesday in the Benchmark workflow, and S runs on a pull request that changes the benchmark itself. Run L by hand before each release, next to the regression pass. The older orchestration bench in `apps/api/test/load` still runs at S on every pull request.
+
+One command starts the bench stack, migrates, seeds with stale statistics and times every route:
+
+```bash
+BENCH_SIZE=M pnpm bench
+```
+
+Then, on the same database, run the job pass and the browser pass:
+
+```bash
+BENCH_SIZE=M pnpm --filter api run bench:jobs
+```
+
+```bash
+BENCH_SIZE=M pnpm --filter web run bench:web
+```
+
+L needs about 50 GB free in the Docker data volume and takes a long while to seed. Run `BENCH_SIZE=L pnpm bench` with `BENCH_COMPARE` pointing at the previous release's L artifact to see which plans changed. Statement counts above M's are printed as notes to read, not failures.
+
+Each pass prints a table and writes its results under `apps/api/test/bench/out/` and `apps/web/bench-results/`. A breach line names the case and what it broke: a p50 time or a statement count over its budget, an answer outside 2xx, the ten second ceiling, or a missing budget. Fix a breach, or recalibrate the budget with `BENCH_CALIBRATE=1`, in the same pull request, and say why in its description.
+
+The benchmark seeds only a database whose name ends in `_bench`, never sends a request to a store, and holds nothing from a real instance in its dataset or its budgets.
+
+| Variable            | What it does                                                                     |
+| ------------------- | -------------------------------------------------------------------------------- |
+| `BENCH_SIZE`        | Dataset size: `S` (default), `M` or `L`                                          |
+| `BENCH_STATS`       | Seed with `stale` (default) or `fresh` planner statistics                        |
+| `BENCH_SEED`        | Seed for the dataset generator, a 32 bit integer                                 |
+| `BENCH_RUNS`        | Timed runs per route case, overriding the size default                           |
+| `BENCH_CALIBRATE`   | `1` writes budgets from this run instead of checking them                        |
+| `BENCH_TIME_FACTOR` | Multiplies every time budget, for a slower machine                               |
+| `BENCH_COMPARE`     | An earlier fresh run's result file to diff query plans against                   |
+| `BENCH_PLANS`       | `0` skips the query plan pass                                                    |
+| `BENCH_PLAN_MS`     | Slowest statement time, in milliseconds, whose plan is logged (default 100)      |
+| `BENCH_CHECKS`      | Keyword checks the job pass runs                                                 |
+| `BENCH_PASSWORD`    | Password of the seeded personas                                                  |
+| `BENCH_FORCE`       | `1` seeds even when the disk looks too small                                     |
+| `BENCH_API_PORT`    | Port `bench:serve` listens on (default 4400); the browser pass always calls 4400 |
 
 Dependabot monitors the application Dockerfiles. It does not monitor the PostgreSQL and Redis base images in the Compose files, nor the `overrides` block in `pnpm-workspace.yaml`, so review those manually before each release. Patch and minor updates from Dependabot merge on their own once the required checks pass, through `.github/workflows/dependabot-auto-merge.yml`. Major updates arrive in their own pull request and wait for a person.
 

@@ -3,6 +3,7 @@ import { ListingTexts, LocalizedTexts } from '../apps/listing-texts';
 import {
   judgeKeywordCoverage,
   keywordSurfaces,
+  unreadCouldHold,
 } from './keyword-coverage-judge';
 import { fieldPhrases } from './listing-surfaces';
 
@@ -26,6 +27,7 @@ const sources = (
   listings: new Map(listings),
   localized: new Map(localized),
   keywordFields: fieldPhrases(fields),
+  importedFields: new Set(),
 });
 
 describe('judgeKeywordCoverage', () => {
@@ -166,6 +168,57 @@ describe('judgeKeywordCoverage', () => {
     expect(coverage.uncovered).toBe(false);
   });
 
+  it('never reads a keyword as uncovered while a subtitle that could hold it is unknown', () => {
+    const coverage = judgeKeywordCoverage(
+      appStore,
+      { text: 'stress relief', country: 'au' },
+      sources(
+        [['au', texts({ title: 'Headspace', subtitle: 'Balance, Breathe' })]],
+        [
+          [
+            'au',
+            [
+              {
+                localization: 'en-GB',
+                texts: texts({ title: 'Headspace', subtitleUnread: true }),
+              },
+            ],
+          ],
+        ],
+      ),
+    );
+
+    expect(coverage.fields).toContainEqual({
+      field: 'subtitle',
+      covered: false,
+      unread: true,
+    });
+    expect(coverage.uncovered).toBe(false);
+  });
+
+  it('still reads a keyword as uncovered when every subtitle was read', () => {
+    const coverage = judgeKeywordCoverage(
+      appStore,
+      { text: 'stress relief', country: 'au' },
+      sources(
+        [['au', texts({ title: 'Headspace', subtitle: 'Balance, Breathe' })]],
+        [
+          [
+            'au',
+            [
+              {
+                localization: 'en-GB',
+                texts: texts({ title: 'Headspace', subtitleUnread: false }),
+              },
+            ],
+          ],
+        ],
+      ),
+    );
+
+    expect(coverage.uncovered).toBe(true);
+  });
+
   it('answers uncovered exactly when no field covers the keyword', () => {
     const coverage = judgeKeywordCoverage(
       appStore,
@@ -292,6 +345,18 @@ describe('judgeKeywordCoverage on words split across the App Store fields', () =
     ).toMatchObject({ uncovered: true, wordsSplit: false });
   });
 
+  it('covers an App Store keyword whose only missing word is a plural of a present one', () => {
+    const tinder = texts({ title: 'Tinder Dating App: Date & Chat' });
+    expect(judge(appStore, 'dating apps', tinder)).toMatchObject({
+      uncovered: false,
+      wordsSplit: true,
+    });
+    expect(judge(play, 'dating apps', tinder)).toMatchObject({
+      uncovered: true,
+      wordsSplit: false,
+    });
+  });
+
   it('keeps a Google Play keyword uncovered when its words are split', () => {
     expect(
       judge(play, 'geoguess quiz', texts({ title: 'GeoGuess Map Quiz' })),
@@ -355,5 +420,100 @@ describe('keywordSurfaces', () => {
         ],
       },
     ]);
+  });
+
+  describe('judgeKeywordCoverage on words split across the strong fields', () => {
+    const judge = (
+      app: { store: Store; country: string },
+      text: string,
+      listing: ListingTexts,
+      fields: { localization: string; phrases: string[] }[] = [],
+    ) =>
+      judgeKeywordCoverage(
+        app,
+        { text, country: 'us' },
+        sources([['us', listing]], [], fields),
+      );
+
+    it('reads the title and the subtitle together', () => {
+      expect(
+        judge(
+          appStore,
+          'photo editor',
+          texts({ title: 'Photo Lab', subtitle: 'Editor tools' }),
+          [{ localization: 'en-US', phrases: ['photo editor'] }],
+        ),
+      ).toMatchObject({ uncovered: false, strongSplit: true });
+    });
+
+    it('never reads the keyword field as a strong field', () => {
+      expect(
+        judge(appStore, 'photo editor', texts({ title: 'Photo Lab' }), [
+          { localization: 'en-US', phrases: ['editor'] },
+        ]).strongSplit,
+      ).toBe(false);
+    });
+
+    it('needs every content word', () => {
+      expect(
+        judge(
+          appStore,
+          'photo studio',
+          texts({ title: 'Photo Lab', subtitle: 'Editor tools' }),
+        ).strongSplit,
+      ).toBe(false);
+    });
+
+    it('never splits on Google Play', () => {
+      expect(
+        judge(
+          play,
+          'photo editor',
+          texts({ title: 'Photo Lab Editor', summary: 'Editor tools' }),
+        ).strongSplit,
+      ).toBe(false);
+    });
+  });
+});
+
+describe('unreadCouldHold', () => {
+  const notRead = { field: 'subtitle' as const, covered: false, unread: true };
+  const title = (covered: boolean) => ({ field: 'title' as const, covered });
+  const keywordField = (covered: boolean) => ({
+    field: 'keywordField' as const,
+    covered,
+  });
+
+  it('answers true while no field holds the keyword and one was not read', () => {
+    expect(unreadCouldHold({ fields: [title(false), notRead] })).toBe(true);
+  });
+
+  it('answers false once a read field holds the keyword', () => {
+    expect(unreadCouldHold({ fields: [title(true), notRead] })).toBe(false);
+  });
+
+  it('answers false when every field was read', () => {
+    expect(
+      unreadCouldHold({
+        fields: [title(false), { ...notRead, unread: false }],
+      }),
+    ).toBe(false);
+  });
+
+  it('answers false for words split across the fields', () => {
+    expect(
+      unreadCouldHold({ fields: [title(false), notRead], wordsSplit: true }),
+    ).toBe(false);
+    expect(
+      unreadCouldHold({ fields: [title(false), notRead], strongSplit: true }),
+    ).toBe(false);
+  });
+
+  it('judges only the fields it is given', () => {
+    const weak = { fields: [title(false), notRead, keywordField(true)] };
+
+    expect(unreadCouldHold(weak)).toBe(false);
+    expect(unreadCouldHold(weak, ['title', 'subtitle'])).toBe(true);
+    expect(unreadCouldHold(weak, ['title', 'keywordField'])).toBe(false);
   });
 });

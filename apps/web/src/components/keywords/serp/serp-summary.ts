@@ -34,12 +34,20 @@ export interface SerpSummaryFacts {
   position: PositionSummary;
   placements: PlacementSummary | null;
   ratings: RatingSummary;
+  newerNoApps: string | null;
 }
 
 type CheckedKeyword = Pick<
   TrackedKeywordItem,
   "latestPosition" | "latestDepth" | "latestResultCount" | "latestCheckedOn"
 >;
+
+export const KEYWORD_IN_TIPS: Record<Store, string> = {
+  APP_STORE:
+    "How many of the top 10 hold every word of the keyword in their title, in any order. AsoBeast knows subtitles only for your apps and competitors, from their captured listings. A competitor in the top 10 without the keyword in either is marked Outlier, though it may still hold the keyword in its private keyword field.",
+  GOOGLE_PLAY:
+    "How many of the top 10 hold every word of the keyword in their title, in any order. AsoBeast knows short descriptions from the captured listings of your apps and competitors, and for other apps from the store details its keyword scores read in the last 16 days. A competitor in the top 10 without the keyword in either is marked Outlier, though it may still hold the keyword in its long description.",
+};
 
 export const movedOf = (entry: SerpEntryItem): Moved => ({
   movement: entry.movement ?? "none",
@@ -83,6 +91,21 @@ function positionOf(
       : { kind: "notFound", depth: latestDepth };
   }
   return { kind: "absent" };
+}
+
+function newerNoAppsOf(
+  snapshot: SerpSnapshot,
+  keyword: CheckedKeyword | undefined,
+): string | null {
+  if (
+    !keyword ||
+    !isNewestDay(snapshot) ||
+    describesLatestCheck(snapshot, keyword) ||
+    !listsNoApps(keyword.latestResultCount)
+  ) {
+    return null;
+  }
+  return keyword.latestCheckedOn ?? null;
 }
 
 const countOf = (
@@ -145,5 +168,6 @@ export function serpSummary(
     position: positionOf(snapshot, viewer, keyword),
     placements: placementsOf(topTen, viewer.store),
     ratings: ratingsOf(topTen),
+    newerNoApps: newerNoAppsOf(snapshot, keyword),
   };
 }

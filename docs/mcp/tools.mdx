@@ -1,13 +1,13 @@
 ---
 title: MCP tool reference
 sidebarTitle: Tools
-description: "43 read only tools covering apps, keywords, keyword inspections, competitors, top charts, annotations, rankings, SERPs, audits, reviews, analytics and the Action Center, plus 8 opt in tools that change keywords, competitors, actions and annotations or queue a keyword inspection."
+description: "49 read only tools covering apps, keywords, keyword inspections, competitors, top charts, annotations, rankings, SERPs, audits, reviews, analytics and the Action Center, plus 8 opt in tools that change keywords, competitors, actions and annotations or queue a keyword inspection."
 icon: wrench
 keywords: ["MCP tools","list_apps","ranking_history","serp_movers","app_audit","actions_summary","track_keywords","set_action_status","read only","write tools"]
 mode: wide
 ---
 
-This page is generated from the tool catalog both transports share, so it cannot drift. 43 tools read and nothing else: each is a `GET` annotated `readOnlyHint: true`. 8 more tools change things and are listed only to a token with the write scope. Almost all of them take an `appId`, which you get from `list_apps`.
+This page is generated from the tool catalog both transports share, so it cannot drift. 49 tools read and nothing else: each is a `GET` annotated `readOnlyHint: true`. 8 more tools change things and are listed only to a token with the write scope. Almost all of them take an `appId`, which you get from `list_apps`.
 
 ## Apps
 
@@ -17,6 +17,7 @@ This page is generated from the tool catalog both transports share, so it cannot
 | `get_app` | Get app | Full detail for one app: store metadata, home storefront, latest snapshot and category | `appId` (required), `country` |
 | `app_summary` | App summary | Headline metrics for one app: tracked keyword count, visibility, average position, recent movement and shareOfVoice, the app's visibility against the tracked competitors on the same keywords | `appId` (required), `country` |
 | `app_run_status` | Today's run of an app | Where today's data collection stands for one app: the listings captured for the app and its competitors in the home storefront and every tracked market, the active keywords whose position was checked and the category charts read, each as ready of total and counted since the daily trigger, or since midnight UTC once the trigger has passed | `appId` (required) |
+| `daily_runs` | Days the daily run ran or missed | Which UTC days this instance ran its daily data collection and which it missed, for example because it was down | `from`, `to` |
 | `workspace_checklist` | Workspace setup checklist | Where the workspace stands on getting set up: the goal it chose (improve_rankings, research_idea, use_with_ai or null), dismissedAt when the checklist was hidden, and up to eight items ordered for the goal, each with done and the appId a link should open (the oldest app that does not satisfy it, null for workspace wide items) | None |
 | `portfolio` | Portfolio summary | Cross-app portfolio roll-up: totals, the workspace's combined visibility with its seven day change, and per-app visibility, keyword and movement figures across every tracked app | None |
 | `market_suggestions` | Suggest markets from the app's languages | App Store storefronts that read a localization in a language the app's home listing declares, the home storefront left out, each with the localization, its role in that storefront (default or additional), whether the app already tracks keywords there and the daily store requests the market would cost: the listing reads of the app and its competitors and the requests one tracked keyword adds | `appId` (required) |
@@ -57,8 +58,10 @@ An inspection researches one phrase in one storefront whether or not any app tra
 | `list_competitors` | List competitors | The competitor apps tracked against one app, oldest first, each with its id, store, name, icon and the summary of its latest snapshot | `appId` (required) |
 | `competitor_analysis` | Competitor analysis | Positioning against the competitors of one app: a metadata comparison (title and subtitle with their character counts), the three keyword gap lists (theyRankYouDont, youRankTheyDont and outranked), four lists of where competitors beat you or you lead (keywordGaps, winnable, threats and lead, each row with volume, difficulty, opportunity, both positions, the market, the day of the last check and, for a threat, whether the competitor is closing in or overtook you), a coverage block naming how many competitors could be compared in each market, and a position map of visibility and rating per app | `appId` (required) |
 | `competitor_suggestions` | Suggest competitors | Apps worth tracking as competitors of one app: the untracked apps that recur in its own keyword results over the last 30 days, with how often and how high they rank, then the apps the store lists as similar, minus the app and its tracked competitors, at most ten, each with its source (serp or similar) | `appId` (required) |
+| `shelf_presence` | Pages that recommend your app | The competitors' App Store pages whose You Might Also Like list shows an app | `appId` (required) |
+| `competitors_since_yesterday` | What competitors did since yesterday | What each competitor of an app did yesterday or today UTC: versions shipped, a day of far more ratings than usual, keywords where it entered or left the top 10, keywords where it passed the app, and a delisting | `appId` (required) |
 
-Competitors belong to one primary app, so pass the primary app's id. `keyword_comparison`, listed under Keywords, puts the positions of the app and each competitor side by side, and `onlyGaps` narrows it to the keywords where a competitor leads. `keyword_breakdown`, also under Keywords, explains one keyword app by app.
+Competitors belong to one primary app, so pass the primary app's id. `keyword_comparison`, listed under Keywords, puts the positions of the app and each competitor side by side, and `onlyGaps` narrows it to the keywords where a competitor leads. `keyword_breakdown`, also under Keywords, explains one keyword app by app. `shelf_presence` reports which of those competitors' App Store home pages the store lists the app on in their You Might Also Like list; each page is read once a day, so the counts cover the competitors you track and never the whole store, and a place in the list is a guide, not a ranking.
 
 ## Top charts
 
@@ -86,6 +89,7 @@ Annotations are named event markers the team pins to one UTC day each; the web a
 | `serp_movers` | SERP movers | Keywords whose search-results order shifted most for one app over the last N days | `appId` (required), `days` |
 | `visibility_history` | Visibility history | Daily visibility score (0-100) history for one app over a date window | `appId` (required), `from`, `to`, `country`, `compare` |
 | `rank_distribution_history` | Rank distribution history | Daily counts of tracked keywords by rank band (top 1-3, 4-10, 11-50, etc.) for one app over a date window | `appId` (required), `from`, `to`, `country` |
+| `compare_rankings` | Compare rankings | Compare one app's tracked keywords on two days | `appId` (required), `from`, `to`, `country` |
 | `ratings_history` | Ratings history | Daily average rating and rating-count history for one app over a date window (home market) | `appId` (required), `from`, `to` |
 | `app_audit` | ASO audit | The latest ASO audit for one app: an overall score out of 100 with a letter grade and a confidence (the share of the rubric that could be measured), factor and check findings with the evidence behind each, recommendations ranked by the score points they would add and the effort they take, competitor benchmarks, and what the audit cannot see | `appId` (required) |
 | `audit_history` | Audit history | Historical ASO audit scores for one app over a date window | `appId` (required), `from`, `to` |
@@ -93,12 +97,21 @@ Annotations are named event markers the team pins to one UTC day each; the web a
 | `list_reviews` | List reviews | Recent store reviews for one app, optionally filtered by star score or app version | `appId` (required), `score`, `version`, `limit` |
 | `changes_timeline` | Changes timeline | Detected change events for one app over the last N days | `appId` (required), `days`, `country` |
 | `change_impact` | Change impact | Keyword position and visibility movement 7, 14, 28 days after each change to one app's own listing, newest change first | `appId` (required), `days`, `country` |
-| `alert_events` | Alert events | The events the daily run detected for the workspace in the last 30 days, newest first, whether or not any alert channel is subscribed: rank drops and gains, milestones, first rankings, overtakes, search result entrants, chart moves, metadata changes of your apps and competitors, negative reviews, rating drops, review spikes, listing removals and opened actions, every alert event except new reviews and the weekly digest | `appId`, `type`, `since`, `cursor`, `limit` |
+| `alert_events` | Alert events | The events the daily run detected for the workspace in the last 30 days, newest first, whether or not any alert channel is subscribed: rank drops and gains, milestones, first rankings, overtakes, search result entrants, chart moves, metadata changes of your apps and competitors, negative reviews, rating drops, review spikes, store funnel spikes, listing removals and opened actions, every alert event except new reviews and the weekly digest | `appId`, `type`, `since`, `cursor`, `limit` |
 | `category_ranks` | Category ranks | Daily chart positions of one app over a date window: one series per chart it was captured in, for the free, paid and grossing collections, in its own category and overall, each with the current position and the daily points | `appId` (required), `from`, `to` |
+| `funnel_spikes` | Store funnel spikes | Runs of days on which an app's browse traffic or installs jumped above their usual level, from the connected store console | `appId` (required), `days`, `country` |
 
-`from` and `to` are inclusive UTC date strings in `YYYY-MM-DD` form. Omit `keywordIds` on `ranking_history` to get every tracked keyword, and omit `date` on `serp_snapshot` to get the most recent one. Omit `country` on `metadata_audit` and `changes_timeline` for the home storefront. `category_ranks` is the home storefront only and defaults to the last 90 days. `alert_events` lists what the daily run detected, newest first, with or without an alert subscription, and pages with `nextCursor`.
+`from` and `to` are inclusive UTC date strings in `YYYY-MM-DD` form. `compare_rankings` reads two single days, each the newest check on or before it. Omit `keywordIds` on `ranking_history` to get every tracked keyword, and omit `date` on `serp_snapshot` to get the most recent one. Omit `country` on `metadata_audit` and `changes_timeline` for the home storefront. `category_ranks` is the home storefront only and defaults to the last 90 days. `alert_events` lists what the daily run detected, newest first, with or without an alert subscription, and pages with `nextCursor`.
 
 On the App Store, `metadata_audit` returns an optional `screenshotText` summary for the listing of the `country` you pass and, per keyword, which screenshot positions of the listing that judged it contain it. `changes_timeline` events may carry a `detail` object for screenshot and caption changes of the market you pass. Both are optional and absent when there is nothing to report. See [Read screenshot captions](/guides/screenshot-captions).
+
+## Market signals
+
+| Tool | Title | Returns | Parameters |
+| --- | --- | --- | --- |
+| `peer_comparison` | Peer comparison | Compares, in one market, the share of an app's tracked keywords whose top 10 holds the app with the same share for the apps that sit most often in those top 10s | `appId` (required), `from`, `to`, `country` |
+
+`peer_comparison` reads one market at a time, the app's home storefront unless you pass `country`. Its lines are percentages of the app's own tracked keywords, so compare `own` with `pool` rather than with another app's figures. A competitor id is refused; ask with its primary app. See [How do you compare with your peers?](/concepts/visibility#how-do-you-compare-with-your-peers).
 
 ## Actions
 

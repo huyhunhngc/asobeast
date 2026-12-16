@@ -6,6 +6,7 @@ import type {
   AuditFixFactorEvidence,
   CompetitorInvestigateOvertakeEvidence,
   ConversionInvestigateDropEvidence,
+  FallenMarketRating,
   KeywordAddUncoveredEvidence,
   KeywordDefendEvidence,
   KeywordPruneEvidence,
@@ -16,6 +17,7 @@ import type {
   MetadataFixLintEvidence,
   RankInvestigateDropEvidence,
   RankInvestigateUnexplainedDropEvidence,
+  RatingDeclineRelease,
   ReviewsInvestigateRatingDeclineEvidence,
   ReviewsInvestigateThemeEvidence,
   ReviewsReplyNegativeEvidence,
@@ -23,7 +25,8 @@ import type {
 } from "@asobeast/shared";
 import { formatCheckedPosition, formatRankPosition } from "@asobeast/shared";
 import {
-  formatDate,
+  formatCountry,
+  formatDay,
   formatMeasure,
   formatMeasureFixed,
   formatMeasurePair,
@@ -31,13 +34,21 @@ import {
 } from "@/lib/format";
 import type { GradeMetric } from "@/lib/grade";
 import { METADATA_FIELD_LABELS } from "@/lib/metadata-display";
-import { ACTION_RULE_LABEL, percent, summarizeEvidence } from "./action-copy";
+import { momentPart, type MomentPart } from "@/lib/moment-phrase";
+import {
+  ACTION_RULE_LABEL,
+  percent,
+  searchedDepth,
+  reportedSince,
+  summarizeEvidence,
+} from "./action-copy";
 import { CHANGE_FIELD_WORD } from "./action-headline";
 
 export interface EvidenceFact {
   label: string;
-  value: string;
+  value: string | MomentPart;
   grade?: { metric: GradeMetric; value: number };
+  utcDay?: true;
 }
 
 export interface EvidenceListItem {
@@ -55,6 +66,7 @@ export interface EvidenceSections {
   facts: EvidenceFact[];
   lists: EvidenceList[];
   summary: string;
+  utcDays: boolean;
 }
 
 const optional = (value: number | null): string =>
@@ -76,7 +88,16 @@ const graded = (
     ? { label, value: format(value) }
     : { label, value: format(value), grade: { metric, value } };
 
-const fact = (label: string, value: string): EvidenceFact => ({ label, value });
+const fact = (label: string, value: string | MomentPart): EvidenceFact => ({
+  label,
+  value,
+});
+
+const dayFact = (label: string, value: string): EvidenceFact => ({
+  label,
+  value,
+  utcDay: true,
+});
 
 const optionalDays = (value: number | null): string =>
   value === null ? "—" : `${formatMeasure(value)} days`;
@@ -174,15 +195,16 @@ function defendSections(evidence: KeywordDefendEvidence): Sections {
 }
 
 function pruneSections(evidence: KeywordPruneEvidence): Sections {
+  const depth = searchedDepth(evidence);
   return {
     facts: [
       fact("Checked days", formatNumber(evidence.checkedDays)),
+      ...(depth === null
+        ? []
+        : [fact("Results the store listed", formatNumber(depth))]),
       fact("Ranked days", formatNumber(evidence.rankedDays)),
-      graded(
-        "Best position",
-        evidence.bestPosition,
-        "position",
-        formatRankPosition,
+      graded("Best position", evidence.bestPosition, "position", (position) =>
+        formatRankPosition(position, depth ?? undefined),
       ),
       graded("Volume", evidence.volume, "popularity"),
       fact("Relevance", optional(evidence.relevance)),
@@ -195,7 +217,7 @@ function pruneSections(evidence: KeywordPruneEvidence): Sections {
 function dropSections(evidence: RankInvestigateDropEvidence): Sections {
   return {
     facts: [
-      fact("Changed on", formatDate(evidence.changedAt)),
+      dayFact("Changed on", formatDay(evidence.changedAt)),
       fact("Visibility before", optionalFixed(evidence.visibilityBefore)),
       fact("Visibility after", optionalFixed(evidence.visibilityAfter)),
       fact("Visibility delta", optionalFixed(evidence.visibilityDelta)),
@@ -228,10 +250,9 @@ function unexplainedSections(
       fact("Visibility delta", formatMeasureFixed(evidence.visibilityDelta)),
       fact("Tracked keywords", formatNumber(evidence.trackedKeywords)),
       fact("Mean volatility", optional(evidence.meanVolatility)),
-      fact(
-        "Your last change",
-        evidence.lastOwnChangeAt ? formatDate(evidence.lastOwnChangeAt) : "—",
-      ),
+      evidence.lastOwnChangeAt
+        ? dayFact("Your last change", formatDay(evidence.lastOwnChangeAt))
+        : fact("Your last change", "—"),
     ],
     lists: [
       {
@@ -248,7 +269,7 @@ function overtakeSections(
   return {
     facts: [
       fact("Competitor", evidence.competitorName ?? "—"),
-      fact("Changed on", formatDate(evidence.changedAt)),
+      dayFact("Changed on", formatDay(evidence.changedAt)),
       fact("New title", evidence.newTitle ?? "—"),
       fact("New subtitle", evidence.newSubtitle ?? "—"),
       fact("Keywords passed", formatNumber(evidence.keywords.length)),
@@ -302,7 +323,7 @@ function auditSections(evidence: AuditFixFactorEvidence): Sections {
         "Rubric covered",
         `${evidence.coveredWeight} of ${evidence.totalWeight}`,
       ),
-      fact("Audit date", formatDate(evidence.auditDate)),
+      dayFact("Audit date", formatDay(evidence.auditDate)),
     ],
     lists: [
       {
@@ -334,6 +355,32 @@ function themeSections(evidence: ReviewsInvestigateThemeEvidence): Sections {
   };
 }
 
+function releaseFacts(
+  release: RatingDeclineRelease | undefined,
+): EvidenceFact[] {
+  if (!release) return [];
+  return [
+    dayFact(
+      "Release",
+      `${release.version} on ${formatDay(release.releasedOn)}`,
+    ),
+    ...(release.lowShare === null
+      ? []
+      : [
+          fact(
+            "Low reviews on the release",
+            `${Math.round(release.lowShare * 100)}%`,
+          ),
+        ]),
+  ];
+}
+
+const fallenMarketItem = (market: FallenMarketRating): EvidenceListItem => ({
+  text: formatCountry(market.country),
+  detail: `${formatMeasureFixed(market.from)} → ${formatMeasureFixed(market.to)}`,
+  tone: "down",
+});
+
 function declineSections(
   evidence: ReviewsInvestigateRatingDeclineEvidence,
 ): Sections {
@@ -351,10 +398,21 @@ function declineSections(
         `${formatNumber(evidence.baselineReviews)} in ${evidence.baselineDays} days`,
       ),
       fact("Negative share", `${Math.round(evidence.negativeShare * 100)}%`),
-      fact("Latest version", evidence.latestVersion ?? "—"),
+      ...(evidence.release &&
+      evidence.release.version === evidence.latestVersion
+        ? []
+        : [fact("Latest version", evidence.latestVersion ?? "—")]),
+      ...releaseFacts(evidence.release),
       fact("Sample reviews", formatNumber(evidence.sampleReviewIds.length)),
     ],
-    lists: [],
+    lists: evidence.markets?.length
+      ? [
+          {
+            label: "Also fell in",
+            items: evidence.markets.map(fallenMarketItem),
+          },
+        ]
+      : [],
   };
 }
 
@@ -373,7 +431,7 @@ function replySections(evidence: ReviewsReplyNegativeEvidence): Sections {
       fact(
         "Oldest unanswered",
         evidence.oldestUnansweredAt
-          ? formatDate(evidence.oldestUnansweredAt)
+          ? momentPart(evidence.oldestUnansweredAt, "date")
           : "—",
       ),
       fact("Window", `${evidence.windowDays} days`),
@@ -385,7 +443,7 @@ function replySections(evidence: ReviewsReplyNegativeEvidence): Sections {
 function staleSections(evidence: ListingShipUpdateEvidence): Sections {
   return {
     facts: [
-      fact("Last store update", formatDate(evidence.storeUpdatedAt)),
+      fact("Last store update", momentPart(evidence.storeUpdatedAt, "date")),
       fact("Days since update", formatNumber(evidence.daysSinceUpdate)),
       fact("Version", evidence.version ?? "—"),
       fact("Competitor median", optionalDays(evidence.competitorMedianDays)),
@@ -397,6 +455,7 @@ function staleSections(evidence: ListingShipUpdateEvidence): Sections {
 
 function conversionSections(
   evidence: ConversionInvestigateDropEvidence,
+  since: string | null,
 ): Sections {
   return {
     facts: [
@@ -418,9 +477,11 @@ function conversionSections(
       ),
       fact(
         "Compared",
-        `last ${evidence.windowDays} days against the ${evidence.baselineDays} before`,
+        since
+          ? `last ${evidence.windowDays} days against the recorded ${evidence.baselineDays} day baseline`
+          : `last ${evidence.windowDays} days against the ${evidence.baselineDays} before`,
       ),
-      fact("Complete through", formatDate(evidence.completeThrough)),
+      dayFact("Complete through", formatDay(evidence.completeThrough)),
     ],
     lists: [],
   };
@@ -519,7 +580,7 @@ function lintSections(evidence: MetadataFixLintEvidence): Sections {
   };
 }
 
-function sections(evidence: ActionEvidence): Sections {
+function sections(evidence: ActionEvidence, since: string | null): Sections {
   switch (evidence.rule) {
     case "keyword.add_uncovered":
       return uncoveredSections(evidence);
@@ -550,7 +611,7 @@ function sections(evidence: ActionEvidence): Sections {
     case "listing.ship_update":
       return staleSections(evidence);
     case "conversion.investigate_drop":
-      return conversionSections(evidence);
+      return conversionSections(evidence, since);
     case "listing.cpp_underperforms":
       return productPageSections(evidence);
     case "metadata.fix_lint":
@@ -562,11 +623,19 @@ function sections(evidence: ActionEvidence): Sections {
   }
 }
 
-export function evidenceSections(evidence: ActionEvidence): EvidenceSections {
-  const { facts, lists } = sections(evidence);
+export function evidenceSections(
+  evidence: ActionEvidence,
+  seenAt?: string,
+): EvidenceSections {
+  const since = reportedSince(evidence, seenAt);
+  const { facts, lists } = sections(evidence, since);
+  const shown = since
+    ? [...facts, dayFact("Reported since", formatDay(since))]
+    : facts;
   return {
-    facts,
+    facts: shown,
     lists: lists.filter((list) => list.items.length > 0),
-    summary: summarizeEvidence(evidence),
+    summary: summarizeEvidence(evidence, seenAt),
+    utcDays: shown.some((shownFact) => shownFact.utcDay === true),
   };
 }

@@ -106,20 +106,23 @@ export function pendingFocusStep(
 ): PendingFocusStep {
   if (!isConnected(target)) return "drop";
   if (focusIsLost(root)) return "focus";
-  if (isConnected(leaving)) {
-    return root.activeElement === leaving ? "wait" : "drop";
+  const staying = [leaving].flat().filter(isConnected);
+  if (staying.length > 0) {
+    return staying.includes(root.activeElement) ? "wait" : "drop";
   }
   return focusCanMoveTo(target, root) ? "focus" : "drop";
 }
 
+type Leaving = Element | null | readonly (Element | null)[];
+
 interface PendingFocus {
   target: HTMLElement;
-  leaving: HTMLElement | null;
+  leaving: Leaving;
 }
 
 export function useFocusAfterCommit(): (
   target: HTMLElement | null | undefined,
-  leaving?: HTMLElement | null,
+  leaving?: Leaving,
 ) => void {
   const pending = useRef<PendingFocus | null>(null);
 
@@ -131,6 +134,19 @@ export function useFocusAfterCommit(): (
     pending.current = null;
     if (step === "focus") handoff.target.focus();
   });
+
+  useEffect(() => {
+    const slot = pending;
+    return () => {
+      const handoff = slot.current;
+      if (handoff === null) return;
+      queueMicrotask(() => {
+        if (pendingFocusStep(handoff.target, handoff.leaving) === "focus") {
+          handoff.target.focus();
+        }
+      });
+    };
+  }, []);
 
   return useCallback((target, leaving = null) => {
     pending.current = target ? { target, leaving } : null;
@@ -273,14 +289,19 @@ export function focusFirstAvailable(
 export function recoverFocusIn(
   container: Element | null,
   root: FocusRoot = document,
+  fallback: HTMLElement | null = null,
 ): HTMLElement | undefined {
   if (!focusIsLost(root)) return undefined;
-  return focusFirstAvailable(recoveryCandidates(container), root);
+  const candidates = recoveryCandidates(container);
+  return focusFirstAvailable(
+    fallback ? [...candidates, fallback] : candidates,
+    root,
+  );
 }
 
-export function useRemovalFocusRecovery<
-  T extends HTMLElement,
->(): RefObject<T | null> {
+export function useRemovalFocusRecovery<T extends HTMLElement>(
+  fallbackId?: string,
+): RefObject<T | null> {
   const control = useRef<T>(null);
 
   useLayoutEffect(() => {
@@ -288,9 +309,15 @@ export function useRemovalFocusRecovery<
     const container = element?.closest(RECOVERY_CONTAINER) ?? null;
     return () => {
       if (!element || document.activeElement !== element) return;
-      queueMicrotask(() => recoverFocusIn(container));
+      queueMicrotask(() =>
+        recoverFocusIn(
+          container,
+          document,
+          fallbackId ? document.getElementById(fallbackId) : null,
+        ),
+      );
     };
-  }, []);
+  }, [fallbackId]);
 
   return control;
 }

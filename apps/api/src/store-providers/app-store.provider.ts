@@ -17,14 +17,13 @@ import {
   AppStoreSearchResult,
   isMissingApp,
 } from './app-store.lib';
-import { resolvedArtworkUrl } from './app-store-artwork';
 import { lookupLanguage, pageLanguage } from './app-store-languages';
+import { withoutForeignSubtitle } from './app-store-page-language';
 import {
   AppStorePageExtract,
-  PageSimilarItem,
   parseAppStorePageDocument,
-  parseSimilarItems,
 } from './app-store-page';
+import { pageShelfOf, similarOf } from './app-store-shelf';
 import { MissingApp, StoreAppNotFoundError, StoreRequestError } from './errors';
 import { listedInIphoneSearch } from './iphone-search';
 import { ownSubtitle } from './own-subtitle';
@@ -34,6 +33,7 @@ import { retryStoreCall } from './store-retry';
 import {
   ChartItem,
   NormalizedApp,
+  NormalizedShelf,
   ReviewResult,
   SearchItem,
   SearchOptions,
@@ -51,9 +51,11 @@ const COLLECTION_CONSTANTS: Record<CategoryCollection, string> = {
 interface PageRead {
   subtitle?: string;
   subtitleUnavailable: boolean;
+  subtitleForeign: boolean;
   pageUnavailable: boolean;
   extract?: AppStorePageExtract;
   extractUnavailable: boolean;
+  similarShelf?: NormalizedShelf;
 }
 
 @Injectable()
@@ -86,6 +88,7 @@ export class AppStoreProvider implements StoreProvider {
         : {
             subtitle: raw.subtitle,
             subtitleUnavailable: false,
+            subtitleForeign: false,
             pageUnavailable: false,
             extractUnavailable: false,
           };
@@ -245,7 +248,7 @@ export class AppStoreProvider implements StoreProvider {
           ...(localization ? { language: pageLanguage(localization) } : {}),
         });
         deadline.signal?.throwIfAborted();
-        return listingOf(fetched);
+        return withoutForeignSubtitle(listingOf(fetched), localization);
       });
       return this.pageReadOf(storeAppId, listing);
     } catch (error) {
@@ -257,6 +260,7 @@ export class AppStoreProvider implements StoreProvider {
       }
       return {
         subtitleUnavailable: true,
+        subtitleForeign: false,
         pageUnavailable: true,
         extractUnavailable: true,
       };
@@ -265,12 +269,15 @@ export class AppStoreProvider implements StoreProvider {
 
   private pageReadOf(storeAppId: string, listing: PageListing): PageRead {
     const extract = this.pageExtractOf(storeAppId, listing.document);
+    const similarShelf = pageShelfOf(storeAppId, listing.document, this.logger);
     return {
       ...(listing.subtitle !== undefined ? { subtitle: listing.subtitle } : {}),
       subtitleUnavailable: listing.listingUnavailable,
+      subtitleForeign: listing.subtitleForeign === true,
       pageUnavailable: false,
       ...(extract !== undefined ? { extract } : {}),
       extractUnavailable: extract === undefined,
+      ...(similarShelf !== undefined ? { similarShelf } : {}),
     };
   }
 
@@ -300,6 +307,7 @@ export class AppStoreProvider implements StoreProvider {
       subtitle:
         ownSubtitle(this.store, { subtitle: read.subtitle, raw }) ?? undefined,
       subtitleUnavailable: read.subtitleUnavailable,
+      ...(read.subtitleForeign ? { subtitleForeign: true } : {}),
       pageUnavailable: read.pageUnavailable,
       pageExtractUnavailable: read.extractUnavailable,
       description: raw.description,
@@ -310,6 +318,9 @@ export class AppStoreProvider implements StoreProvider {
       version: raw.version,
       releasedAt: toDate(raw.released),
       storeUpdatedAt: toDate(raw.updated),
+      ...(read.similarShelf !== undefined
+        ? { similarShelf: read.similarShelf }
+        : {}),
       raw: snapshotRawOf(raw, read.extract),
       searchable: listedInIphoneSearch(raw.supportedDevices),
     };
@@ -360,6 +371,7 @@ export class AppStoreProvider implements StoreProvider {
 interface PageListing {
   document: cheerio.CheerioAPI;
   subtitle?: string;
+  subtitleForeign?: boolean;
   listingUnavailable: boolean;
 }
 
@@ -390,23 +402,6 @@ function listingOf(html: string): PageListing {
     document,
     ...(text.length > 0 ? { subtitle: text } : {}),
     listingUnavailable: false,
-  };
-}
-
-function similarOf(html: string): SearchItem[] {
-  return parseSimilarItems(html).map(similarItemOf);
-}
-
-function similarItemOf(item: PageSimilarItem): SearchItem {
-  return {
-    storeAppId: item.adamId,
-    title: item.title,
-    ...(item.developer !== null ? { developer: item.developer } : {}),
-    ...(item.subtitle !== null ? { summary: item.subtitle } : {}),
-    ...(item.iconTemplate !== null
-      ? { iconUrl: resolvedArtworkUrl(item.iconTemplate) }
-      : {}),
-    ...(item.rating !== null ? { ratingAvg: item.rating } : {}),
   };
 }
 

@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { NO_APPS_SENTENCE, type Store } from "@asobeast/shared";
 import { Skeleton } from "@/components/ui/skeleton";
-import { formatDate } from "@/lib/format";
+import { formatDay } from "@/lib/format";
 import { SERP_ROW_GRID } from "./SerpRow";
 import { SerpSummarySkeleton } from "./SerpSummary";
 
@@ -24,7 +24,7 @@ export function SerpNeverChecked() {
 export function SerpNothingCaptured({ date }: { date: string }) {
   return (
     <Panel>
-      {`Nothing was captured on ${formatDate(date)}. Pick a captured day.`}
+      {`Nothing was captured on ${formatDay(date)}. Pick a captured day.`}
     </Panel>
   );
 }
@@ -34,8 +34,24 @@ export function SerpNoApps({ date }: { date?: string }) {
     <Panel>
       {date === undefined
         ? `${NO_APPS_SENTENCE}.`
-        : `${NO_APPS_SENTENCE} on ${formatDate(date)}.`}
+        : `${NO_APPS_SENTENCE} on ${formatDay(date)}.`}
     </Panel>
+  );
+}
+
+export function SerpNewerNoApps({
+  checkedOn,
+  shownOn,
+}: {
+  checkedOn: string;
+  shownOn: string;
+}) {
+  return (
+    <p className="px-4 pt-3 text-caption text-muted-foreground">
+      <span>
+        {`${NO_APPS_SENTENCE} on ${formatDay(checkedOn)}. The results below are from ${formatDay(shownOn)}.`}
+      </span>
+    </p>
   );
 }
 
@@ -60,9 +76,6 @@ export function SerpSkeleton({ store }: { store: Store }) {
           <Skeleton className="col-start-2 row-start-1 size-10 rounded-lg" />
           <div className="col-start-3 row-start-1 flex flex-col gap-0.5">
             <Skeleton className="h-lh w-3/4" />
-            {store === "GOOGLE_PLAY" ? (
-              <Skeleton className="h-lh w-2/3 text-caption" />
-            ) : null}
             <Skeleton className="h-lh w-1/2 text-caption" />
             <Skeleton className="h-lh w-1/3 text-caption" />
           </div>

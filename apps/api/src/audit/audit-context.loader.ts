@@ -2,10 +2,14 @@ import { Injectable, NotFoundException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { AppSnapshot, Prisma, Store } from '@prisma/client';
 import { tokenize, TrackedKeywordItem } from '@asobeast/shared';
+import { storeOwnNames } from '../metadata/own-names';
 import { AnalyticsService } from '../analytics/analytics.service';
 import { Env } from '../config/env';
 import { KeywordFieldService } from '../keywords/keyword-field.service';
 import { KeywordsService } from '../keywords/keywords.service';
+import { MissingListingError } from '../apps/missing-listing';
+import { MetadataService } from '../metadata/metadata.service';
+import type { KeywordPlacements } from '../metadata/keyword-placements';
 import { PrismaService } from '../prisma/prisma.service';
 import { ScreenshotsService } from '../screenshots/screenshots.service';
 import { pageExtractFacts } from '../store-providers/page-extract-facts';
@@ -42,12 +46,12 @@ export interface AuditApp {
   country: string;
   name: string | null;
   isCompetitor: boolean;
+  storeAppId: string;
 }
 
 export const REVIEW_WINDOW_DAYS = 90;
 export const VISIBILITY_WINDOW_DAYS = 8;
 export const VISIBILITY_TREND_DAYS = 7;
-export const FEATURING_FRESH_DAYS = 3;
 
 const iconCompetitors = (
   competitors: { id: string; iconUrl: string | null }[],
@@ -81,6 +85,7 @@ export class AuditContextLoader {
     private readonly analytics: AnalyticsService,
     private readonly config: ConfigService<Env, true>,
     private readonly screenshots: ScreenshotsService,
+    private readonly metadata: MetadataService,
   ) {}
 
   async app(appId: string): Promise<AuditApp> {
@@ -92,6 +97,7 @@ export class AuditContextLoader {
         country: true,
         name: true,
         isCompetitor: true,
+        storeAppId: true,
       },
     });
     if (!app) {
@@ -106,6 +112,19 @@ export class AuditContextLoader {
     }
     const { phrases } = await this.keywordFields.getKeywordField(app.id);
     return phrases.join(',') || null;
+  }
+
+  private async placements(app: AuditApp): Promise<KeywordPlacements> {
+    try {
+      const { placements } = await this.metadata.auditForActions(
+        app.id,
+        app.country,
+      );
+      return placements;
+    } catch (error) {
+      if (error instanceof MissingListingError) return new Map();
+      throw error;
+    }
   }
 
   private async screenshotCaptions(app: AuditApp): Promise<string[] | null> {
@@ -130,11 +149,7 @@ export class AuditContextLoader {
     const row = await this.prisma.featuringSync.findFirst({
       where: { appId: app.id },
     });
-    if (!row || row.readAt === null) {
-      return null;
-    }
-    const freshFor = FEATURING_FRESH_DAYS * DAY_MS;
-    if (Date.now() - row.readAt.getTime() >= freshFor) {
+    if (!row?.readAt) {
       return null;
     }
     return {
@@ -148,6 +163,18 @@ export class AuditContextLoader {
       roleRefused: row.roleRefused,
       nominationsError: row.nominationsError,
       promoError: row.promoError,
+      events: row.eventsReadAt
+        ? {
+            nextStart: row.eventsNextStart,
+            nextEnd: row.eventsNextEnd,
+            lastEnd: row.lastEventEnd,
+            inReview: row.eventsInReview,
+            drafts: row.eventsDraft,
+          }
+        : null,
+      eventsError: row.eventsError,
+      readAt: row.readAt,
+      eventsReadAt: row.eventsReadAt,
     };
   }
 
@@ -276,6 +303,7 @@ export class AuditContextLoader {
       visibility,
       screenshotCaptions,
       featuring,
+      placements,
     ] = await Promise.all([
       this.prisma.appSnapshot.findFirst({
         where: { appId, ...HOME_LISTING },
@@ -323,6 +351,7 @@ export class AuditContextLoader {
       this.visibility(appId),
       this.screenshotCaptions(app),
       this.featuring(app),
+      this.placements(app),
     ]);
 
     const active = tracked.filter(
@@ -365,6 +394,7 @@ export class AuditContextLoader {
       extract,
       featuring,
       keywords: active.map(toAuditKeyword),
+      placements,
       visibility,
       comparison,
       competitors: mapped,
@@ -380,6 +410,7 @@ export class AuditContextLoader {
         infer: true,
       }),
       brandTokens: tokenize(app.name ?? ''),
+      ownNames: storeOwnNames(app.store, facts.developerName, app.storeAppId),
       creative,
       screenshotCaptions,
       run: effectiveRun(insight, new Date()),

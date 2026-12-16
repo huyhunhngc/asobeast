@@ -3,7 +3,8 @@ import type {
   ChartEntryItem,
   ChartPage,
 } from "@asobeast/shared";
-import { formatDateTime, formatDayMonth } from "@/lib/format";
+import { formatDayMonth } from "@/lib/format";
+import { momentPart, type Phrase } from "@/lib/moment-phrase";
 
 export const CHART_COLUMN_ROWS = 25;
 
@@ -28,8 +29,8 @@ export function columnCount(
     : `${total} ${total === 1 ? "app" : "apps"}`;
 }
 
-export function capturedLine(capture: ChartCaptureSummary): string {
-  return `Captured ${formatDateTime(capture.capturedAt)}`;
+export function capturedLine(capture: ChartCaptureSummary): Phrase {
+  return ["Captured ", momentPart(capture.capturedAt)];
 }
 
 export function listsNoApps<P extends Pick<ChartPage, "capture" | "entries">>(

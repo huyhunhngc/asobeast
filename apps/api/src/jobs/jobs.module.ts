@@ -29,11 +29,13 @@ import { AppStoreWorker } from './app-store.worker';
 import { DigestDispatcher } from './digest.dispatcher';
 import { GplayWorker } from './gplay.worker';
 import { ActiveWorkspaces } from './active-workspaces';
+import { CheckedToday } from './checked-today';
 import { DefaultAlertsRun } from './default-alerts-run';
 import { KeywordDiscoverySweep } from './keyword-discovery-sweep.service';
 import { LocalizationSweep } from './localization-sweep.service';
 import { StoreReportFanOut } from './store-report-fanout';
 import { StoreConnectModule } from '../store-connect/store-connect.module';
+import { StoreIndexModule } from '../store-index/store-index.module';
 import { JobTargetCountry } from './job-target-country';
 import { OverLimitRegistry } from './over-limit.registry';
 import {
@@ -50,10 +52,15 @@ import { FirstRunStatusService } from './first-run-status.service';
 import { AppRunStatusService } from './app-run-status.service';
 import { FLOW_PRODUCERS, QUEUES } from './jobs.types';
 import { PipelineService } from './pipeline.service';
+import { DailyRunLedger } from './daily-run-ledger';
+import { DailyRunner } from './daily-runner';
+import { PreLedgerRun } from './pre-ledger-run';
+import { PipelineSchedules } from './pipeline-schedules';
 import { PipelineWorker } from './pipeline.worker';
 import { QueueErrorReporter } from './queue-error-reporter';
 import { RetentionService } from './retention.service';
 import { RunStatusService } from './run-status.service';
+import { RunTrigger } from './run-trigger';
 import { QueueShutdown } from './queue-shutdown';
 import { HttpDrain } from './http-drain';
 import { ScoringController } from './scoring.controller';
@@ -121,6 +128,7 @@ const bullBoardModules: DynamicModule[] =
     ProxyPoolModule,
     StoreProvidersModule,
     StoreConnectModule,
+    StoreIndexModule,
     ...bullBoardModules,
   ],
   controllers: [
@@ -132,6 +140,7 @@ const bullBoardModules: DynamicModule[] =
   providers: [
     DefaultAlertsRun,
     ActiveWorkspaces,
+    CheckedToday,
     LocalizationSweep,
     KeywordDiscoverySweep,
     StoreReportFanOut,
@@ -148,15 +157,20 @@ const bullBoardModules: DynamicModule[] =
     AppStoreWorker,
     GplayWorker,
     PipelineWorker,
+    PipelineSchedules,
+    DailyRunLedger,
+    DailyRunner,
+    PreLedgerRun,
     PipelineService,
     QueueErrorReporter,
     QueueShutdown,
     HttpDrain,
     RetentionService,
     RunStatusService,
+    RunTrigger,
     StoreHealthService,
     DigestDispatcher,
   ],
-  exports: [BullModule, PipelineService],
+  exports: [BullModule, PipelineService, DailyBudgetService],
 })
 export class JobsModule {}

@@ -1,12 +1,22 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   formatCategoryPosition,
   formatCompact,
   formatCountry,
-  formatDate,
-  formatDateTime,
+  formatDay,
+  formatMoment,
+  formatMomentClock,
+  formatZoneOffset,
+  formatMomentDate,
+  formatMomentDayMonth,
+  momentDay,
+  zoneDayStart,
+  formatUtcDateTime,
   formatUtcClock,
+  formatUtcMomentDate,
   formatDayMonth,
+  NO_DAY,
+  NO_TIME,
   formatMonth,
   formatMeasure,
   formatMeasureFixed,
@@ -151,20 +161,267 @@ describe("formatUsd", () => {
   });
 });
 
-describe("formatDate", () => {
+describe("formatDay", () => {
   it.each([
     ["2026-01-01", "Jan 1, 2026"],
     ["2026-12-31", "Dec 31, 2026"],
   ])("renders the utc date %s as %s", (value, expected) => {
-    expect(formatDate(value)).toBe(expected);
+    expect(formatDay(value)).toBe(expected);
   });
 
   it("renders a placeholder for a missing date", () => {
-    expect(formatDate(null)).toBe("—");
+    expect(formatDay(null)).toBe("—");
   });
 
   it("renders a placeholder for an empty date", () => {
-    expect(formatDate("")).toBe("—");
+    expect(formatDay("")).toBe("—");
+  });
+
+  it("keeps a day on its date in a runner west of UTC", () => {
+    expect(formatDay("2026-07-04")).toBe("Jul 4, 2026");
+    expect(formatDayMonth("2026-01-01")).toBe("Jan 1");
+  });
+
+  it.each([
+    "2026-07-04T23:30:00.000Z",
+    "2026-02-30",
+    "2026-7-4",
+    "2026-07",
+    "soon",
+  ])("shows a dash for %s, which is not a utc day", (value) => {
+    expect(formatDay(value)).toBe("—");
+    expect(formatDayMonth(value)).toBe("—");
+  });
+});
+
+describe("formatUtcMomentDate", () => {
+  it("names the utc day of an instant in a runner west of UTC", () => {
+    expect(formatUtcMomentDate("2026-07-04T23:30:00.000Z")).toBe("Jul 4, 2026");
+  });
+
+  it("shows a dash for a missing instant", () => {
+    expect(formatUtcMomentDate(null)).toBe("—");
+  });
+});
+
+describe("formatMoment", () => {
+  const LA = "America/Los_Angeles";
+  const variant = (zone: string, mask: number): string =>
+    [...zone]
+      .map((letter, index) =>
+        (mask >> index) & 1 ? letter.toUpperCase() : letter.toLowerCase(),
+      )
+      .join("");
+
+  it.each([
+    ["2026-07-04T13:45:00.000Z", "UTC", "Jul 4, 2026, 1:45 PM UTC"],
+    ["2026-07-04T13:45:00.000Z", "Europe/Warsaw", "Jul 4, 2026, 3:45 PM UTC+2"],
+    [
+      "2026-01-15T13:45:00.000Z",
+      "Europe/Warsaw",
+      "Jan 15, 2026, 2:45 PM UTC+1",
+    ],
+    ["2026-07-31T03:00:00.000Z", LA, "Jul 30, 2026, 8:00 PM UTC-7"],
+    ["2026-01-15T13:45:00.000Z", LA, "Jan 15, 2026, 5:45 AM UTC-8"],
+    [
+      "2026-07-04T13:45:00.000Z",
+      "Asia/Kolkata",
+      "Jul 4, 2026, 7:15 PM UTC+5:30",
+    ],
+    [
+      "2026-07-04T13:45:00.000Z",
+      "Asia/Kathmandu",
+      "Jul 4, 2026, 7:30 PM UTC+5:45",
+    ],
+    [
+      "2026-07-04T13:45:00.000Z",
+      "America/St_Johns",
+      "Jul 4, 2026, 11:15 AM UTC-2:30",
+    ],
+    [
+      "2026-07-04T13:45:00.000Z",
+      "Pacific/Kiritimati",
+      "Jul 5, 2026, 3:45 AM UTC+14",
+    ],
+    ["2026-07-31T03:00:00.000Z", "Asia/Tokyo", "Jul 31, 2026, 12:00 PM UTC+9"],
+    ["2026-07-04T07:00:00.000Z", LA, "Jul 4, 2026, 12:00 AM UTC-7"],
+  ])("writes %s in %s as %s", (value, zone, expected) => {
+    expect(formatMoment(value, zone, "12h")).toBe(expected);
+  });
+
+  it("computes the offset of every instant on its own", () => {
+    expect(formatMoment("2026-03-08T09:59:00.000Z", LA, "12h")).toBe(
+      "Mar 8, 2026, 1:59 AM UTC-8",
+    );
+    expect(formatMoment("2026-03-08T10:00:00.000Z", LA, "12h")).toBe(
+      "Mar 8, 2026, 3:00 AM UTC-7",
+    );
+  });
+
+  it("tells the repeated hour apart by its offset", () => {
+    expect(formatMoment("2026-11-01T08:30:00.000Z", LA, "12h")).toBe(
+      "Nov 1, 2026, 1:30 AM UTC-7",
+    );
+    expect(formatMoment("2026-11-01T09:30:00.000Z", LA, "12h")).toBe(
+      "Nov 1, 2026, 1:30 AM UTC-8",
+    );
+  });
+
+  it("drops the seconds before it works out the offset", () => {
+    expect(
+      formatMoment("2026-07-04T13:45:59.999Z", "Europe/Warsaw", "12h"),
+    ).toBe("Jul 4, 2026, 3:45 PM UTC+2");
+  });
+
+  it("falls back to UTC for a zone the engine does not know", () => {
+    expect(
+      formatMoment("2026-07-04T13:45:00.000Z", "Mars/Olympus", "12h"),
+    ).toBe("Jul 4, 2026, 1:45 PM UTC");
+  });
+
+  it("formats every spelling of a zone the engine accepts", () => {
+    for (let mask = 0; mask < 300; mask += 1) {
+      expect(
+        formatMoment(
+          "2026-07-04T13:45:00.000Z",
+          variant("Europe/Warsaw", mask),
+          "12h",
+        ),
+      ).toBe("Jul 4, 2026, 3:45 PM UTC+2");
+    }
+  });
+
+  it("shows a dash for an instant that does not exist", () => {
+    expect(formatMoment("not a date", "UTC", "12h")).toBe(NO_TIME);
+  });
+
+  it.each(["Europe/Warsaw", LA])(
+    "never words the zone or joins the date and time with at in %s",
+    (zone) => {
+      const moment = formatMoment("2026-10-06T03:00:00.000Z", zone, "12h");
+      expect(moment).toMatch(
+        /^[A-Z][a-z]{2} \d{1,2}, \d{4}, \d{1,2}:\d{2} (AM|PM) UTC([+-]\d{1,2}(:\d{2})?)?$/,
+      );
+      expect(moment).not.toContain(" at ");
+      expect(moment).not.toContain("GMT");
+    },
+  );
+});
+
+describe("formatMomentClock", () => {
+  it.each([
+    ["2026-07-04T04:00:00.000Z", "America/Los_Angeles", "9:00 PM"],
+    ["2026-07-04T04:00:00.000Z", "UTC", "4:00 AM"],
+    ["2026-07-04T04:00:00.000Z", "Asia/Kathmandu", "9:45 AM"],
+    ["2026-07-04T07:00:00.000Z", "America/Los_Angeles", "12:00 AM"],
+  ])("writes %s in %s as %s", (value, zone, expected) => {
+    expect(formatMomentClock(value, zone, "12h")).toBe(expected);
+  });
+});
+
+describe("on a 24 hour clock", () => {
+  const LA = "America/Los_Angeles";
+
+  it.each([
+    ["2026-07-11T03:05:00.000Z", "UTC", "Jul 11, 2026, 03:05 UTC"],
+    ["2026-07-11T03:05:00.000Z", LA, "Jul 10, 2026, 20:05 UTC-7"],
+    ["2026-07-11T00:05:00.000Z", "UTC", "Jul 11, 2026, 00:05 UTC"],
+    ["2026-07-11T12:00:00.000Z", "UTC", "Jul 11, 2026, 12:00 UTC"],
+    [
+      "2026-07-11T03:05:00.000Z",
+      "Asia/Kathmandu",
+      "Jul 11, 2026, 08:50 UTC+5:45",
+    ],
+  ])("writes %s in %s as %s", (value, zone, expected) => {
+    expect(formatMoment(value, zone, "24h")).toBe(expected);
+  });
+
+  it("writes the clock alone with two digit hours", () => {
+    expect(formatMomentClock("2026-07-11T03:05:00.000Z", LA, "24h")).toBe(
+      "20:05",
+    );
+  });
+
+  it("writes a UTC moment for the admin area on request", () => {
+    expect(formatUtcDateTime("2026-07-11T15:30:00.000Z", "24h")).toBe(
+      "Jul 11, 2026, 15:30 UTC",
+    );
+  });
+
+  it("shows a dash for an instant that does not exist", () => {
+    expect(formatMoment("not a time", "UTC", "24h")).toBe(NO_TIME);
+  });
+
+  it("keeps the admin clock on 12 hours", () => {
+    expect(formatUtcClock("2026-07-11T15:30:00.000Z")).toBe("3:30 PM UTC");
+  });
+});
+
+describe("formatMomentDate", () => {
+  it.each([
+    ["2026-07-04T00:30:00.000Z", "America/Los_Angeles", "Jul 3, 2026"],
+    ["2026-07-04T00:30:00.000Z", "UTC", "Jul 4, 2026"],
+    ["2026-07-03T12:00:00.000Z", "Pacific/Kiritimati", "Jul 4, 2026"],
+    ["2026-07-03T12:00:00.000Z", "UTC", "Jul 3, 2026"],
+    ["2026-07-04T00:30:00.000Z", "Mars/Olympus", "Jul 4, 2026"],
+  ])("words %s in %s as %s", (value, zone, expected) => {
+    expect(formatMomentDate(value, zone)).toBe(expected);
+  });
+
+  it("words the day of the instant in the zone", () => {
+    expect(
+      formatMomentDate(new Date("2026-11-06T23:30:00.000Z"), "Europe/Warsaw"),
+    ).toBe("Nov 7, 2026");
+  });
+
+  it("falls back to UTC for a zone the engine does not know", () => {
+    expect(
+      formatMomentDate(new Date("2026-11-06T23:30:00.000Z"), "Mars/Olympus"),
+    ).toBe("Nov 6, 2026");
+  });
+});
+
+describe("formatMomentDayMonth", () => {
+  it.each([
+    ["2026-07-11T00:30:00.000Z", "America/Los_Angeles", "Jul 10"],
+    ["2026-07-11T00:30:00.000Z", "UTC", "Jul 11"],
+    ["2026-12-31T12:00:00.000Z", "Pacific/Kiritimati", "Jan 1"],
+    ["2026-12-31T12:00:00.000Z", "UTC", "Dec 31"],
+    ["2026-07-11T00:30:00.000Z", "Mars/Olympus", "Jul 11"],
+  ])("words %s in %s as %s", (value, zone, expected) => {
+    expect(formatMomentDayMonth(value, zone)).toBe(expected);
+  });
+});
+
+describe("momentDay", () => {
+  it.each([
+    ["2026-07-04T04:00:00.000Z", "America/Los_Angeles", "2026-07-03"],
+    ["2026-07-04T04:00:00.000Z", "UTC", "2026-07-04"],
+    ["2026-07-04T20:00:00.000Z", "Asia/Tokyo", "2026-07-05"],
+    ["2026-07-04T04:00:00.000Z", "Mars/Olympus", "2026-07-04"],
+  ])("puts %s in %s on %s", (value, zone, expected) => {
+    expect(momentDay(value, zone)).toBe(expected);
+  });
+
+  it("reads an instant given in milliseconds", () => {
+    expect(
+      momentDay(Date.parse("2026-07-04T04:00:00.000Z"), "America/Los_Angeles"),
+    ).toBe("2026-07-03");
+  });
+});
+
+describe("zoneDayStart", () => {
+  it.each([
+    ["2026-12-12", "UTC", "2026-12-12T00:00:00.000Z"],
+    ["2026-12-12", "Europe/Warsaw", "2026-12-11T23:00:00.000Z"],
+    ["2026-07-12", "Europe/Warsaw", "2026-07-11T22:00:00.000Z"],
+    ["2026-12-12", "America/Los_Angeles", "2026-12-12T08:00:00.000Z"],
+    ["2026-12-12", "Asia/Kathmandu", "2026-12-11T18:15:00.000Z"],
+    ["2026-03-29", "Europe/Warsaw", "2026-03-28T23:00:00.000Z"],
+    ["2026-12-12", "Mars/Olympus", "2026-12-12T00:00:00.000Z"],
+    ["2026-09-06", "America/Santiago", "2026-09-06T04:00:00.000Z"],
+  ])("starts %s in %s at %s", (day, zone, expected) => {
+    expect(zoneDayStart(day, zone)).toBe(expected);
   });
 });
 
@@ -180,7 +437,7 @@ describe("formatMonth", () => {
   });
 });
 
-describe("formatDateTime", () => {
+describe("formatUtcDateTime", () => {
   it.each([
     ["2026-01-01T00:00:00.000Z", "Jan 1, 2026, 12:00 AM UTC"],
     ["2026-07-04T13:45:00.000Z", "Jul 4, 2026, 1:45 PM UTC"],
@@ -189,21 +446,23 @@ describe("formatDateTime", () => {
     ["2026-10-06T03:00:00.000Z", "Oct 6, 2026, 3:00 AM UTC"],
     ["2026-12-31T23:59:00.000Z", "Dec 31, 2026, 11:59 PM UTC"],
   ])("renders %s as %s", (value, expected) => {
-    expect(formatDateTime(value)).toBe(expected);
+    expect(formatUtcDateTime(value, "12h")).toBe(expected);
   });
 
   it("drops the seconds without rounding the minute", () => {
-    expect(formatDateTime("2026-07-04T13:45:59.999Z")).toBe(
+    expect(formatUtcDateTime("2026-07-04T13:45:59.999Z", "12h")).toBe(
       "Jul 4, 2026, 1:45 PM UTC",
     );
   });
 
-  it("still refuses an instant that does not exist", () => {
-    expect(() => formatDateTime("not a date")).toThrow(RangeError);
+  it("shows a dash for an instant that does not exist", () => {
+    expect(formatUtcDateTime("not a date", "12h")).toBe(NO_TIME);
   });
 
   it("never joins the date and the time with at", () => {
-    expect(formatDateTime("2026-10-06T03:00:00.000Z")).not.toContain(" at ");
+    expect(formatUtcDateTime("2026-10-06T03:00:00.000Z", "12h")).not.toContain(
+      " at ",
+    );
   });
 });
 
@@ -219,6 +478,41 @@ describe("formatRelativeTime", () => {
     ["2025-01-10T12:00:00.000Z", "last year"],
   ])("renders %s as %s", (value, expected) => {
     expect(formatRelativeTime(value, now)).toBe(expected);
+  });
+});
+
+describe("an unreadable time", () => {
+  const LA = "America/Los_Angeles";
+
+  it.each(["", "not a time", "2026-13-45T99:00:00Z"])(
+    "shows a dash for %j in every moment formatter",
+    (value) => {
+      expect(formatMoment(value, LA, "12h")).toBe(NO_TIME);
+      expect(formatMomentClock(value, LA, "12h")).toBe(NO_TIME);
+      expect(formatMomentDate(value, LA)).toBe(NO_TIME);
+      expect(formatMomentDayMonth(value, LA)).toBe(NO_TIME);
+      expect(formatUtcDateTime(value, "12h")).toBe(NO_TIME);
+      expect(formatUtcClock(value)).toBe(NO_TIME);
+      expect(momentDay(value, "UTC")).toBe(NO_DAY);
+    },
+  );
+
+  it("gives no day for a number that is not a time", () => {
+    expect(momentDay(Number.NaN, "UTC")).toBe(NO_DAY);
+  });
+
+  it("shows a dash in the day and month formatters", () => {
+    expect(formatDay("not a time")).toBe(NO_TIME);
+    expect(formatDayMonth("not a time")).toBe(NO_TIME);
+    expect(formatMonth("not a time")).toBe(NO_TIME);
+  });
+
+  it("shows a dash for a relative time", () => {
+    expect(formatRelativeTime("not a time", Date.now())).toBe(NO_TIME);
+  });
+
+  it("shows a dash for a bad value in a bad zone", () => {
+    expect(formatMoment("not a time", "Mars/Olympus", "12h")).toBe(NO_TIME);
   });
 });
 
@@ -289,6 +583,24 @@ describe("formatList", () => {
     expect(formatList(["title"])).toBe("title");
     expect(formatList(["title", "subtitle"])).toBe("title and subtitle");
     expect(formatList(["a", "b", "c"])).toBe("a, b, and c");
+    expect(formatList([])).toBe("");
+  });
+});
+describe("formatList whatever the engine", () => {
+  it("joins a list the same way whatever the engine's list formatter does", async () => {
+    const isolated = vi
+      .spyOn(Intl.ListFormat.prototype, "format")
+      .mockImplementation((values: Iterable<string>) =>
+        Array.from(values, (value) => `\u2068${value}\u2069`).join(", "),
+      );
+    vi.resetModules();
+    const fresh = await import("./format");
+
+    const joined = fresh.formatList(["a", "كلمة", "b"]);
+
+    isolated.mockRestore();
+    expect(joined).toBe("a, كلمة, and b");
+    expect(joined).not.toMatch(/[\u2066-\u2069]/u);
   });
 });
 
@@ -314,5 +626,21 @@ describe("formatUtcClock", () => {
     ["2026-11-04T12:05:00.000Z", "12:05 PM UTC"],
   ])("writes %s as %s whatever the runner's zone", (value, expected) => {
     expect(formatUtcClock(value)).toBe(expected);
+  });
+});
+
+describe("formatZoneOffset", () => {
+  const JULY = new Date("2026-07-15T12:00:00.000Z");
+  const JANUARY = new Date("2026-01-15T12:00:00.000Z");
+
+  it.each([
+    ["Asia/Kathmandu", JULY, "UTC+5:45"],
+    ["America/Los_Angeles", JANUARY, "UTC-8"],
+    ["America/Los_Angeles", JULY, "UTC-7"],
+    ["Europe/Warsaw", JULY, "UTC+2"],
+    ["UTC", JULY, "UTC"],
+    ["Mars/Olympus", JULY, ""],
+  ])("words %s at %s as %s", (zone, at, expected) => {
+    expect(formatZoneOffset(zone, at)).toBe(expected);
   });
 });

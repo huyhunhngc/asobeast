@@ -1,5 +1,6 @@
 import type { ActionEvidence, ActionRule } from "@asobeast/shared";
 import { describe, expect, it } from "vitest";
+import { phraseText } from "@/lib/moment-phrase";
 import { ACTIONS } from "../../../e2e/fixtures.mts";
 import { evidenceSections } from "./evidence-sections";
 
@@ -9,9 +10,12 @@ function evidenceOf(id: string): ActionEvidence {
   return evidence;
 }
 
-const factValues = (evidence: ActionEvidence) =>
+const factValues = (evidence: ActionEvidence, zone = "UTC") =>
   Object.fromEntries(
-    evidenceSections(evidence).facts.map((fact) => [fact.label, fact.value]),
+    evidenceSections(evidence).facts.map((fact) => [
+      fact.label,
+      phraseText([fact.value], zone, "12h"),
+    ]),
   );
 
 const lists = (evidence: ActionEvidence) =>
@@ -25,6 +29,39 @@ const lists = (evidence: ActionEvidence) =>
   );
 
 describe("evidenceSections", () => {
+  it("adds when a lasting drop was first reported", () => {
+    const seenAt = "2026-10-14T03:00:00.000Z";
+    for (const id of ["act-slide", "act-conversion", "act-decline"]) {
+      const evidence = evidenceOf(id);
+      const lasting = Object.assign({}, evidence, { since: "2026-10-06" });
+      const sinceOf = (shown: ActionEvidence, at?: string) =>
+        evidenceSections(shown, at).facts.find(
+          (fact) => fact.label === "Reported since",
+        )?.value;
+
+      expect(sinceOf(lasting, seenAt)).toBe("Oct 6, 2026");
+      expect(
+        sinceOf(Object.assign({}, evidence, { since: "2026-10-14" }), seenAt),
+      ).toBe(undefined);
+      expect(sinceOf(evidence, seenAt)).toBe(undefined);
+      expect(sinceOf(lasting)).toBe(undefined);
+    }
+  });
+
+  it("compares a lasting conversion drop with its recorded baseline", () => {
+    const evidence = evidenceOf("act-conversion");
+    const comparedOf = (at?: string) =>
+      evidenceSections(
+        Object.assign({}, evidence, { since: "2026-10-06" }),
+        at,
+      ).facts.find((fact) => fact.label === "Compared")?.value;
+
+    expect(comparedOf("2026-10-14T03:00:00.000Z")).toMatch(
+      /^last \d+ days against the recorded \d+ day baseline$/,
+    );
+    expect(comparedOf()).toMatch(/^last \d+ days against the \d+ before$/);
+  });
+
   it("shows the product page views a page action was judged on", () => {
     const evidence: ActionEvidence = {
       rule: "listing.cpp_underperforms",
@@ -101,6 +138,30 @@ describe("evidenceSections", () => {
       "Checked days": "40",
     });
     expect(evidenceSections(evidence).lists).toEqual([]);
+  });
+
+  it("names the results the store listed", () => {
+    const evidence = evidenceOf("act-prune");
+    if (evidence.rule !== "keyword.prune") throw new Error(evidence.rule);
+
+    expect(factValues({ ...evidence, checkedDepth: 30 })).toMatchObject({
+      "Results the store listed": "30",
+    });
+    expect(factValues(evidence)).not.toHaveProperty("Results the store listed");
+    expect(factValues({ ...evidence, checkedDepth: 200 })).not.toHaveProperty(
+      "Results the store listed",
+    );
+  });
+
+  it("reads a keyword never found as beyond the results the store listed", () => {
+    const evidence = evidenceOf("act-prune");
+    if (evidence.rule !== "keyword.prune") throw new Error(evidence.rule);
+    const neverFound = { ...evidence, bestPosition: null };
+
+    expect(
+      factValues({ ...neverFound, checkedDepth: 30 })["Best position"],
+    ).toBe(">30");
+    expect(factValues(neverFound)["Best position"]).toBe(">200");
   });
 
   it("keeps instance utilization out of a pruned keyword's evidence", () => {
@@ -229,11 +290,59 @@ describe("evidenceSections", () => {
       Drop: "1.0",
       "Recent reviews": "8 in 14 days",
       "Negative share": "25%",
-      "Latest version": "4.2.0",
     });
     expect(
       facts.find((fact) => fact.label === "Recent average")?.grade,
     ).toEqual({ metric: "rating", value: 3.5 });
+  });
+
+  it("shows the latest version only when it is not the named release", () => {
+    const attributed = evidenceOf("act-decline");
+    if (attributed.rule !== "reviews.investigate_rating_decline") {
+      throw new Error("not a decline");
+    }
+    const unattributed = { ...attributed };
+    delete unattributed.release;
+
+    expect(factValues(attributed)).not.toHaveProperty("Latest version");
+    expect(factValues({ ...attributed, latestVersion: "4.2.1" })).toMatchObject(
+      { "Latest version": "4.2.1" },
+    );
+    expect(factValues(unattributed)).toMatchObject({
+      "Latest version": "4.2.0",
+    });
+  });
+
+  it("names the release and the markets a rating drop follows", () => {
+    const attributed = evidenceOf("act-decline");
+
+    expect(factValues(attributed)).toMatchObject({
+      Release: "4.2.0 on Jul 20, 2026",
+      "Low reviews on the release": "40%",
+    });
+    expect(lists(attributed)).toEqual({
+      "Also fell in": ["Germany 4.6 → 4.2", "France 4.5 → 4.4"],
+    });
+  });
+
+  it("leaves out the release and markets a decline does not have", () => {
+    const attributed = evidenceOf("act-decline");
+    if (attributed.rule !== "reviews.investigate_rating_decline") {
+      throw new Error("not a decline");
+    }
+    const evidence = { ...attributed };
+    delete evidence.release;
+    delete evidence.markets;
+    const withRelease = {
+      ...evidence,
+      release: { version: "4.2.0", releasedOn: "2026-07-20", lowShare: null },
+    };
+
+    expect(factValues(evidence)).not.toHaveProperty("Release");
+    expect(factValues(withRelease)).not.toHaveProperty(
+      "Low reviews on the release",
+    );
+    expect(lists(evidence)).toEqual({});
   });
 
   it("writes both review averages with one decimal", () => {
@@ -260,6 +369,23 @@ describe("evidenceSections", () => {
     expect(
       factValues({ ...evidence, replyRate: null, oldestUnansweredAt: null }),
     ).toMatchObject({ "Reply rate": "—", "Oldest unanswered": "—" });
+  });
+
+  it.each([
+    ["America/Los_Angeles", "2026-07-11T03:00:00.000Z", "Jul 10, 2026"],
+    ["Pacific/Kiritimati", "2026-07-10T11:00:00.000Z", "Jul 11, 2026"],
+  ])("dates the review and store update facts in %s", (zone, at, day) => {
+    const reply = evidenceOf("act-reply");
+    const stale = evidenceOf("act-stale");
+    if (reply.rule !== "reviews.reply_negative") throw new Error("fixture");
+    if (stale.rule !== "listing.ship_update") throw new Error("fixture");
+
+    expect(
+      factValues({ ...reply, oldestUnansweredAt: at }, zone),
+    ).toMatchObject({ "Oldest unanswered": day });
+    expect(factValues({ ...stale, storeUpdatedAt: at }, zone)).toMatchObject({
+      "Last store update": day,
+    });
   });
 
   it("compares the listing age with the competitor median", () => {

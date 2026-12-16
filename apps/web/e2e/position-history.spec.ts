@@ -4,6 +4,7 @@ import type { RankingPoint } from "@asobeast/shared";
 import { clipboardPng, isPng, readPng } from "./chart-image.mts";
 import { contrastViolations, THEMES } from "./contrast-check.mts";
 import {
+  DAILY_RUNS_COOKIE,
   PL_HISTORY_COOKIE,
   RANKINGS_FAIL_COOKIE,
   utcDaysAgo,
@@ -76,7 +77,7 @@ test("E-PH-01 the popover shows the position, the facts, the chart and the home 
   );
   await expect(chart(page, "focus timer")).toBeVisible();
   await expect(popover).toContainText(
-    `Listing changes: ${day(3)} Screenshots · ${day(2)} Screenshot captions · ${day(1)} Title, Description`,
+    `Listing changes: ${day(3)} Screenshots · ${day(2)} Screenshot captions · ${day(1)} Title and Description`,
   );
   await expect(popover).not.toContainText("Price");
 });
@@ -106,7 +107,19 @@ test("E-PH-15 the tooltip reads the position, the movement and the listing chang
   const tooltip = await tooltipOn(page, "focus timer", 1);
   await expect(tooltip).toContainText(/Position\s*5/);
   await expect(tooltip).toContainText(`No change since ${day(2)}`);
-  await expect(tooltip).toContainText("Title, Description changed");
+  await expect(tooltip).toContainText("Title and Description changed");
+});
+
+test("the tooltip of a day without a daily run says so", async ({
+  page,
+  context,
+}) => {
+  await seedCookies(context, { [DAILY_RUNS_COOKIE]: "1" });
+  await page.goto(PAGE);
+  await openHistory(page, "focus timer");
+
+  const tooltip = await tooltipOn(page, "focus timer", 5);
+  await expect(tooltip.getByText("No daily run that day")).toHaveCount(1);
 });
 
 test("E-PH-16 the newest point is ringed and the best position is drawn only when the keyword ranked", async ({

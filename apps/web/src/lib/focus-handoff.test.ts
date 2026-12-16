@@ -92,6 +92,18 @@ describe("pendingFocusStep", () => {
     );
   });
 
+  it("waits while focus rests on any of several leaving controls", () => {
+    expect(
+      pendingFocusStep(target, [removed, stop], { activeElement: stop, body }),
+    ).toBe("wait");
+    expect(
+      pendingFocusStep(target, [stop, removed], {
+        activeElement: { tag: "other" },
+        body,
+      }),
+    ).toBe("drop");
+  });
+
   it("decides from focus alone when no leaving control is named", () => {
     const container = { contains: (node: unknown) => node === target };
     expect(
@@ -519,5 +531,28 @@ describe("recoverFocusIn", () => {
     ).toBeUndefined();
     expect(invite.focus).not.toHaveBeenCalled();
     expect(root.activeElement).toBe(search);
+  });
+
+  it("falls back to the given landing when no container holds a control", () => {
+    const root = focusRoot(body);
+    const main = focusable(root);
+    expect(recoverFocusIn(null, root, main as unknown as HTMLElement)).toBe(
+      main,
+    );
+    expect(root.activeElement).toBe(main);
+  });
+
+  it("prefers a control of the container over the landing", () => {
+    const root = focusRoot(body);
+    const invite = focusable(root);
+    const main = focusable(root);
+    expect(
+      recoverFocusIn(
+        asElement(container([invite])),
+        root,
+        main as unknown as HTMLElement,
+      ),
+    ).toBe(invite);
+    expect(main.focus).not.toHaveBeenCalled();
   });
 });

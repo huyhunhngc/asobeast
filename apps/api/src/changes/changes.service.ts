@@ -4,12 +4,15 @@ import {
   assertStorefront,
   ChangeEventItem,
   ChangeField,
+  ChangeOwner,
   ChangeTimeline,
+  ChangeTimelineFilter,
 } from '@asobeast/shared';
 import { AlertsDispatcher } from '../alerts/alerts.dispatcher';
 import { PrismaService } from '../prisma/prisma.service';
 import { IconImageSource } from '../store-providers/icon-image.source';
 import { readChangeDetail } from './change-detail';
+import { priceCurrencies, pricedKey } from './price-currencies';
 import {
   DetectedChange,
   DiffableChangeSnapshot,
@@ -20,12 +23,9 @@ import {
   eventsIn,
   eventsOfMarket,
   HOME_EVENTS,
-  listingIn,
   listingMarket,
-  NEWEST_FIRST,
   storedMarket,
 } from '../apps/listing';
-import { currencyOf } from '../store-providers/raw-facts';
 
 const MAX_EVENTS = 200;
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -103,8 +103,20 @@ const toChangeEventItem = (event: EventRow): ChangeEventItem => {
   };
 };
 
-const listingKey = (event: EventRow): string =>
-  `${event.appId}:${event.country ?? ''}`;
+const ownedBy = (
+  app: { id: string; competitors: ReadonlyArray<{ id: string }> },
+  owner: ChangeOwner,
+): string[] => {
+  const competitors = app.competitors.map((competitor) => competitor.id);
+  switch (owner) {
+    case 'yours':
+      return [app.id];
+    case 'competitors':
+      return competitors;
+    case 'all':
+      return [app.id, ...competitors];
+  }
+};
 
 @Injectable()
 export class ChangesService {
@@ -118,7 +130,52 @@ export class ChangesService {
     appId: string,
     days: number,
     country?: string,
+    { owner = 'all', fields = [] }: ChangeTimelineFilter = {},
   ): Promise<ChangeTimeline> {
+    const { app, market } = await this.marketOf(appId, country);
+    const cutoff = new Date(Date.now() - days * DAY_MS);
+
+    const events = await this.prisma.changeEvent.findMany({
+      where: {
+        appId: { in: ownedBy(app, owner) },
+        ...(fields.length > 0 ? { field: { in: fields } } : {}),
+        ...eventsOfMarket(app.country, market),
+        capturedAt: { gte: cutoff },
+      },
+      orderBy: { capturedAt: 'desc' },
+      take: MAX_EVENTS,
+      select: EVENT_SELECT,
+    });
+
+    return { events: await this.toItems(events) };
+  }
+
+  async between(
+    appId: string,
+    from: Date,
+    to: Date,
+    country?: string,
+  ): Promise<ChangeEventItem[]> {
+    const { app, market } = await this.marketOf(appId, country);
+
+    const events = await this.prisma.changeEvent.findMany({
+      where: {
+        appId: app.id,
+        ...eventsOfMarket(app.country, market),
+        capturedAt: {
+          gte: from,
+          lt: new Date(to.getTime() + DAY_MS),
+        },
+      },
+      orderBy: { capturedAt: 'desc' },
+      take: MAX_EVENTS,
+      select: EVENT_SELECT,
+    });
+
+    return this.toItems(events);
+  }
+
+  private async marketOf(appId: string, country?: string) {
     const app = await this.prisma.app.findFirst({
       where: { id: appId },
       select: {
@@ -131,30 +188,11 @@ export class ChangesService {
     if (!app) {
       throw new NotFoundException(`App ${appId} not found`);
     }
-
     const market = country ?? app.country;
     if (market !== app.country) {
       assertStorefront(app.store, market);
     }
-
-    const appIds = [
-      app.id,
-      ...app.competitors.map((competitor) => competitor.id),
-    ];
-    const cutoff = new Date(Date.now() - days * DAY_MS);
-
-    const events = await this.prisma.changeEvent.findMany({
-      where: {
-        appId: { in: appIds },
-        ...eventsOfMarket(app.country, market),
-        capturedAt: { gte: cutoff },
-      },
-      orderBy: { capturedAt: 'desc' },
-      take: MAX_EVENTS,
-      select: EVENT_SELECT,
-    });
-
-    return { events: await this.toItems(events) };
+    return { app, market };
   }
 
   async recent(limit: number): Promise<ChangeTimeline> {
@@ -171,39 +209,12 @@ export class ChangesService {
 
     return { events: await this.toItems(events) };
   }
-  private async currencies(
-    events: readonly EventRow[],
-  ): Promise<Map<string, string | null>> {
-    const priced = new Map(
-      events
-        .filter((event) => event.field === 'price')
-        .map((event) => [listingKey(event), event] as const),
-    );
-    const entries = await Promise.all(
-      [...priced].map(async ([key, event]) => {
-        const snapshot = await this.prisma.appSnapshot.findFirst({
-          where: {
-            appId: event.appId,
-            ...listingIn(
-              event.app.country,
-              listingMarket(event.app.country, event.country),
-            ),
-          },
-          orderBy: NEWEST_FIRST,
-          select: { raw: true },
-        });
-        return [key, snapshot ? currencyOf(snapshot.raw) : null] as const;
-      }),
-    );
-    return new Map(entries);
-  }
-
   private async toItems(events: EventRow[]): Promise<ChangeEventItem[]> {
-    const currencies = await this.currencies(events);
+    const currencies = await priceCurrencies(this.prisma, events);
     return events.map((event) => {
       const item = toChangeEventItem(event);
       return event.field === 'price'
-        ? { ...item, currency: currencies.get(listingKey(event)) ?? null }
+        ? { ...item, currency: currencies.get(pricedKey(event)) ?? null }
         : item;
     });
   }

@@ -19,6 +19,7 @@ import { queryMarket } from "./market";
 import {
   chartKeys,
   chartPageOptions,
+  chartSpikesOptions,
   listingTargetsOptions,
   invalidateChartMutation,
   seedChartCapture,
@@ -50,15 +51,18 @@ import {
   authMeOptions,
   authStatusKey,
   refetchAuth,
+  seedAuthUser,
   budgetKey,
   categoryRanksOptions,
   changeImpactOptions,
   changesOptions,
   competitorsOptions,
+  competitorsSinceYesterdayOptions,
   comparisonOptions,
   competitorAnalysisOptions,
   keywordBreakdownOptions,
   discoveryOptions,
+  funnelSpikesOptions,
   competitorSuggestionsOptions,
   storeSearchKey,
   storeSearchOptions,
@@ -67,6 +71,7 @@ import {
   invalidateApiTokenMutation,
   invalidateActionMutation,
   invalidateAiUsage,
+  invalidateAnnotationMutation,
   invalidateAppListing,
   invalidateRunResults,
   recentChangesKey,
@@ -108,6 +113,7 @@ import {
   portfolioInsightsKey,
   portfolioInsightsOptions,
   portfolioKey,
+  peerComparisonOptions,
   rankDistributionHistoryOptions,
   rankingsOptions,
   ratingsHistogramOptions,
@@ -245,7 +251,17 @@ const APP_SCOPED_OPTIONS = [
     rankDistributionHistoryOptions(APP, RANGE, "de"),
     appKeys.rankDistribution(APP, RANGE, "de"),
   ],
+  [
+    "peerComparison",
+    peerComparisonOptions(APP, RANGE, "us"),
+    appKeys.peerComparison(APP, RANGE, "us"),
+  ],
   ["competitors", competitorsOptions(APP), appKeys.competitors(APP)],
+  [
+    "competitors since yesterday",
+    competitorsSinceYesterdayOptions(APP),
+    appKeys.competitorsSinceYesterday(APP),
+  ],
   ["discovery", discoveryOptions(APP, 30), appKeys.discovery(APP, 30)],
   ["changes", changesOptions(APP, 90), appKeys.changes(APP, 90)],
   [
@@ -331,6 +347,11 @@ const ROOT_TO_LEAF = [
     appKeys.suggestions(APP, "search", "us"),
   ],
   [
+    "competitors to since yesterday",
+    appKeys.competitors(APP),
+    appKeys.competitorsSinceYesterday(APP),
+  ],
+  [
     "compare to breakdown",
     appKeys.compareRoot(APP),
     appKeys.keywordBreakdown(APP, "kw-1"),
@@ -386,6 +407,14 @@ const ROOT_TO_LEAF = [
 ] as const;
 
 describe("appKeys", () => {
+  it("keys the peer comparison under the app and its market", () => {
+    const us = peerComparisonOptions(APP, RANGE, "us").queryKey;
+    const de = peerComparisonOptions(APP, RANGE, "de").queryKey;
+
+    expect(isPrefixOf(appKeys.detail(APP), us)).toBe(true);
+    expect(us).not.toEqual(de);
+  });
+
   it("W-QRY-05 keys the reads of each market apart", () => {
     expect(appKeys.marketKeywordFields(APP, "de")).not.toEqual(
       appKeys.marketKeywordFields(APP, "pl"),
@@ -492,6 +521,15 @@ describe("appKeys", () => {
     );
     expect(appKeys.changes(APP, 90, "de")).not.toEqual(
       appKeys.changes(APP, 90, "pl"),
+    );
+  });
+
+  it("keys a filtered change timeline apart, under the same root", () => {
+    const filtered = appKeys.changes(APP, 90, undefined, { owner: "yours" });
+
+    expect(filtered).not.toEqual(appKeys.changes(APP, 90));
+    expect(filtered.slice(0, appKeys.changesRoot(APP).length)).toEqual(
+      appKeys.changesRoot(APP),
     );
   });
 
@@ -1124,6 +1162,23 @@ describe("invalidation sets", () => {
     },
   );
 
+  it("refreshes the comparison, not the other rankings, when an annotation changes", () => {
+    const client = new QueryClient();
+    const compared = appKeys.rankingsCompare(APP, {}, "us");
+    const rankings = appKeys.rankings(APP, {});
+    for (const key of [appKeys.annotations(APP), compared, rankings]) {
+      client.setQueryData<object>(key, {});
+    }
+
+    invalidateAnnotationMutation(client, APP);
+
+    expect(client.getQueryState(appKeys.annotations(APP))?.isInvalidated).toBe(
+      true,
+    );
+    expect(client.getQueryState(compared)?.isInvalidated).toBe(true);
+    expect(client.getQueryState(rankings)?.isInvalidated).toBe(false);
+  });
+
   it("invalidates only the ai allowance", () => {
     expect(invalidatedKeys(invalidateAiUsage)).toEqual([accountPlanKey]);
   });
@@ -1131,14 +1186,23 @@ describe("invalidation sets", () => {
   it("refreshes the connections, the funnels and the checklist after a store connection change", () => {
     const client = new QueryClient();
     const funnel = ["apps", APP, "funnel"];
+    const spikes = funnelSpikesOptions(APP, 90, "de").queryKey;
     client.setQueryData(funnel, {});
+    client.setQueryData<object>(spikes, {});
     client.setQueryData(workspaceChecklistKey, {});
 
     invalidateStoreConnectionMutation(client);
 
     expect(client.getQueryState(funnel)?.isInvalidated).toBe(true);
+    expect(client.getQueryState(spikes)?.isInvalidated).toBe(true);
     expect(client.getQueryState(workspaceChecklistKey)?.isInvalidated).toBe(
       true,
+    );
+  });
+
+  it("reads the spikes of a chart from its first day", () => {
+    expect(chartSpikesOptions(APP, 30, "de").queryKey).toEqual(
+      funnelSpikesOptions(APP, 31, "de").queryKey,
     );
   });
 
@@ -1648,5 +1712,23 @@ describe("refetching the account after a change", () => {
     expect(queryFn).toHaveBeenCalledTimes(2);
     expect(client.getQueryData(authMeKey)).toEqual(after);
     unsubscribe();
+  });
+  it("keeps a saved preference when a read sent before the save answers later", async () => {
+    const client = new QueryClient();
+    const before = userOf({ timeZone: null });
+    const saved = userOf({ timeZone: "Europe/Warsaw" });
+    let answerFirst: (user: AuthUser) => void = () => undefined;
+    client.setQueryData(authMeKey, before);
+    const pending = client.fetchQuery({
+      ...authMeOptions,
+      queryFn: () =>
+        new Promise<AuthUser>((resolve) => (answerFirst = resolve)),
+    });
+
+    await seedAuthUser(client, saved);
+    answerFirst(before);
+    await pending.catch(() => undefined);
+
+    expect(client.getQueryData(authMeKey)).toEqual(saved);
   });
 });

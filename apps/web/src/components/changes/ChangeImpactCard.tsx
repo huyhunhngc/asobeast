@@ -22,11 +22,11 @@ import {
 } from "@/components/ui/card";
 import { EmptyState } from "@/components/ui/empty-state";
 import { VisibilityHelp } from "@/components/visibility/VisibilityHelp";
-import { formatCountry, formatDate } from "@/lib/format";
+import { formatCountry, formatDay } from "@/lib/format";
 import { changeImpactOptions, keywordCountriesOptions } from "@/lib/queries";
 import { cn } from "@/lib/utils";
 import { impactAnchor } from "./change-effects";
-import { changedFieldsText } from "./change-fields";
+import { changedFieldsLabel } from "@/lib/change-labels";
 import { impactScopeLine, windowTitle } from "./change-impact-copy";
 import {
   ChangeImpactWindowTile,
@@ -36,7 +36,7 @@ import { ChangeImpactSkeleton } from "./skeletons";
 import { useChangeWindow, useImpactCountry } from "./use-change-view";
 
 const REGION_NAME = "How rankings moved after each change";
-const COLUMNS = "@3xl/impact:grid-cols-[minmax(11rem,0.9fr)_3fr]";
+const COLUMNS = "@3xl/impact:grid-cols-[11rem_minmax(0,1fr)]";
 const WINDOWS =
   "grid grid-cols-1 pb-2 @3xl/impact:grid-cols-3 @3xl/impact:pb-0";
 
@@ -94,19 +94,14 @@ function ChangeImpactRow({
           tabIndex={-1}
           className="scroll-mt-16 rounded-sm text-dense font-medium outline-none focus-visible:ring-2 focus-visible:ring-ring"
         >
-          {formatDate(item.changedOn)}
+          {formatDay(item.changedOn)}
         </h3>
         <p className="text-dense text-muted-foreground">
-          {changedFieldsText(item.fields).map((label, index) => (
-            <span key={label}>
-              {index > 0 ? <span>{", "}</span> : null}
-              <span>{label}</span>
-            </span>
-          ))}
+          {changedFieldsLabel(item.fields)}
         </p>
         <p className="mt-1 text-caption text-faint-foreground">
           {anchored
-            ? `Compared with the rank check on ${formatDate(item.baselineDate)}`
+            ? `Compared with the rank check on ${formatDay(item.baselineDate)}`
             : "No rank check just before this change, so its effect on rankings cannot be measured."}
         </p>
       </div>

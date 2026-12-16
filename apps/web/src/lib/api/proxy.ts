@@ -1,10 +1,12 @@
 import type { NextRequest } from "next/server";
 import type { ApiErrorEnvelope } from "@asobeast/shared";
 import { FORWARDED_FOR_HEADER, trustedClientAddress } from "./client-address";
+import { localeHeader } from "./locale-header";
 import { RequestBodyTooLargeError, readBoundedBody } from "./request-body";
 
 const API_BASE = process.env.API_INTERNAL_URL ?? "http://localhost:4000";
 const UPSTREAM_TIMEOUT_MS = Number(process.env.API_PROXY_TIMEOUT_MS ?? 30_000);
+const UPSTREAM_TIMEOUT_RETRY_AFTER_SECONDS = 30;
 
 const FORWARDED_HEADERS = [
   "cookie",
@@ -21,6 +23,7 @@ const RETURNED_HEADERS = [
   "allow",
   "cache-control",
   "content-disposition",
+  "content-language",
   "location",
   "x-robots-tag",
   "x-accel-buffering",
@@ -34,6 +37,10 @@ const RETURNED_HEADERS = [
 function requestHeaders(request: NextRequest): Headers {
   const headers = new Headers({
     "content-type": request.headers.get("content-type") ?? "application/json",
+    ...localeHeader(
+      request.headers.get("cookie"),
+      request.headers.get("authorization"),
+    ),
   });
   for (const name of FORWARDED_HEADERS) {
     const value = request.headers.get(name);
@@ -61,20 +68,30 @@ function responseHeaders(upstream: Response): Headers {
   return headers;
 }
 
-export function errorResponse(
+function envelopeOf(
   request: NextRequest,
   statusCode: number,
   error: string,
   message: string,
-): Response {
-  const envelope: ApiErrorEnvelope = {
+): ApiErrorEnvelope {
+  return {
     statusCode,
     error,
     message,
     path: request.nextUrl.pathname,
     timestamp: new Date().toISOString(),
   };
-  return Response.json(envelope, { status: statusCode });
+}
+
+export function errorResponse(
+  request: NextRequest,
+  statusCode: number,
+  error: string,
+  message: string,
+): Response {
+  return Response.json(envelopeOf(request, statusCode, error, message), {
+    status: statusCode,
+  });
 }
 
 const HIDDEN_SURFACE_HEADERS = {
@@ -106,14 +123,26 @@ function payloadTooLarge(request: NextRequest, error: Error): Response {
   return response;
 }
 
+function gatewayTimeout(request: NextRequest): Response {
+  const retryAfterSeconds = UPSTREAM_TIMEOUT_RETRY_AFTER_SECONDS;
+  const envelope: ApiErrorEnvelope = {
+    ...envelopeOf(
+      request,
+      504,
+      "Gateway Timeout",
+      "The API did not respond in time.",
+    ),
+    retryAfterSeconds,
+  };
+  return Response.json(envelope, {
+    status: 504,
+    headers: { "retry-after": String(retryAfterSeconds) },
+  });
+}
+
 function unreachable(request: NextRequest, error: unknown): Response {
   return error instanceof Error && error.name === "TimeoutError"
-    ? errorResponse(
-        request,
-        504,
-        "Gateway Timeout",
-        "The API did not respond in time.",
-      )
+    ? gatewayTimeout(request)
     : errorResponse(request, 502, "Bad Gateway", "The API is unreachable.");
 }
 

@@ -2,7 +2,7 @@
 title: Send alerts
 description: "AsoBeast delivers rank, chart, SERP, metadata, review and action events by signed webhook or SMTP email. Batched delivery is resumable and deduplicated."
 icon: bell
-keywords: ["alerts","webhook","SMTP","email","batched delivery","signature","ALERT_DELIVERY","milestone","first ranking","overtake","unsubscribe","List-Unsubscribe","DKIM","confirm recipient","double opt in","chart.entered","chart.left","chart.milestone","top charts","new review","review stars","rating.dropped","review.spike","rating drop","review spike","app.delisted","app.unlisted_market","delisted","unlisted market","essential alerts","alert rules","rank drop threshold","subject line","alerts page","alert feed","alert_events"]
+keywords: ["alerts","webhook","SMTP","email","batched delivery","signature","ALERT_DELIVERY","milestone","first ranking","overtake","unsubscribe","List-Unsubscribe","DKIM","confirm recipient","double opt in","chart.entered","chart.left","chart.milestone","top charts","new review","review stars","rating.dropped","review.spike","rating drop","review spike","app.delisted","app.unlisted_market","delisted","unlisted market","essential alerts","alert rules","rank drop threshold","subject line","alerts page","alert feed","alert_events","funnel.browse_spike","funnel.install_spike","funnel.new_market","featuring alert","store funnel spike"]
 ---
 
 Alerts fan out to two channel types, webhooks and email, and both carry the same events. Every attempt is recorded in a delivery log so a failing endpoint is visible instead of retrying silently.
@@ -20,7 +20,7 @@ In batched mode each subscribed channel receives the owned app report first and 
 
 Batched delivery is durable. A flush claims a fixed snapshot of pending rows before sending, so a queue or process failure leaves that claim resumable with the same rows, timestamp and delivery identifiers. Later facts wait for a later claim rather than joining the retry. Re runs and multi market checks deduplicate the same fact before it is claimed, with the latest values winning.
 
-A delisting, a lost market, a rating drop and a review spike are recorded in the same database write as the change they report, so the alert exists exactly when the change does, in either mode. With `instant`, these four go out through a short sweep that runs every 15 seconds, not from the capture itself. If Redis is unreachable they wait and go out once it returns, and an alert that could not be sent for seven days is dropped. Every other event in `instant` mode is sent as the run detects it.
+A delisting, a lost market, a rating drop, a review spike and the three [store funnel spikes](#store-funnel-spikes) are recorded in the same database write as the change they report, so the alert exists exactly when the change does, in either mode. With `instant`, these seven go out through a short sweep that runs every 15 seconds, not from the capture itself. If Redis is unreachable they wait and go out once it returns, and an alert that could not be sent for seven days is dropped. Every other event in `instant` mode is sent as the run detects it.
 
 There is no separate alert schedule. `CRON_DAILY` controls when processing starts, while workload and retry duration decide when the report goes out.
 
@@ -50,7 +50,7 @@ Alerts are not part of the guided setup, because nothing can move before positio
 
 ## See what the run detected
 
-**Alerts** in the sidebar lists every event the daily run recorded for your workspace in the last 30 days, newest first and grouped by UTC day. It works whether or not you have set up a webhook or an email alert, because the run records what it detects before any subscription is consulted. Each row shows the event, the app and its market, one plain sentence and how long ago it happened. The sentence links to where the event happened: a rank event opens the keywords table filtered to that keyword in its market, an overtake opens the keyword breakdown, a search result entrant opens the search results, a metadata change opens the changes timeline, a negative review opens the reviews with its stars, an action opens it in the Action Center and a chart move opens the chart table of that day.
+**Alerts** in the sidebar lists every event the daily run recorded for your workspace in the last 30 days, newest first and grouped by the days of [your own time zone](/concepts/data-model). It works whether or not you have set up a webhook or an email alert, because the run records what it detects before any subscription is consulted. Each row shows the event, the app and its market, one plain sentence and the time it happened in your time zone, or the one you chose in settings, with the full date and its offset from UTC when you point at it. The sentence links to where the event happened: a rank event opens the keywords table filtered to that keyword in its market, an overtake opens the keyword breakdown, a search result entrant opens the search results, a metadata change opens the changes timeline, a negative review opens the reviews with its stars, an action opens it in the Action Center and a chart move opens the chart table of that day.
 
 Filter the list by **App**, which includes that app's competitors and the search result entrants of its keywords, and by **Event type**. **Search alerts** looks through the sentences, the app names, the event names and the market names of the events already loaded, so press **Load more** to search further back. The filters live in the address, so a link opens the same view.
 
@@ -84,6 +84,9 @@ The list shows what was detected, not what was sent. An event on the page does n
 | `review.spike` | Reviews dated one day pass the larger of 5 and three times the median of the previous 28 days | None |
 | `app.delisted` | A capture finds that the store no longer lists an owned app or a competitor in its home storefront | None |
 | `app.unlisted_market` | A capture finds that a market storefront no longer lists an app it listed before | None |
+| `funnel.browse_spike` | Browse traffic in a connected store console jumps far above its usual level | None |
+| `funnel.install_spike` | Get taps, or acquisitions on Google Play, jump far above their usual level | None |
+| `funnel.new_market` | A country shows an owned app for the first time in 90 days | None |
 | `action.opened` | An action opens or reopens at or above the priority floor | `ALERT_ACTIONS_MIN_PRIORITY`, default `high` |
 | `metadata.changed` | A snapshot differs from the previous one | None |
 | `serp.entrant` | A new app enters a tracked keyword's top 10 | None |
@@ -96,7 +99,7 @@ A new event never joins an existing subscription, `rating.dropped`, `review.spik
 
 ### Choose rules
 
-The dialogs that add an email alert or a webhook, and **Edit rules** on a channel, list every event as a rule, grouped into rankings, charts, reviews and ratings, listings and reports. Each rule has a switch and a sentence saying when it fires. Three rules take a value inline while they are on: **Rank dropped** takes the positions a keyword must move, **Rating dropped** takes the tenths of a star, and **New review** takes the stars. **Rank improved** follows the rank drop value.
+The dialogs that add an email alert or a webhook, and **Edit rules** on a channel, list every event as a rule, grouped into rankings, charts, reviews and ratings, listings, store console and reports. Each rule has a switch and a sentence saying when it fires. Three rules take a value inline while they are on: **Rank dropped** takes the positions a keyword must move, **Rating dropped** takes the tenths of a star, and **New review** takes the stars. **Rank improved** follows the rank drop value.
 
 Over the API the rank drop value is `rankDropThreshold`, an integer from 1 to 200 on an email alert or a webhook. `null` clears it and an omitted field leaves it as it is. Without a value the channel uses `ALERT_RANK_DROP_THRESHOLD`. A value below `ALERT_RANK_DROP_THRESHOLD` is accepted and counts as that value, because the instance never detects a smaller move: detection always uses `ALERT_RANK_DROP_THRESHOLD`, and a channel's value only filters what that channel receives. The field in Settings says the same.
 
@@ -112,7 +115,7 @@ The same rules hold in both delivery modes. A new review never fires for a revie
 
 ## Milestones, first rankings and overtakes
 
-`rank.dropped` and `rank.improved` report moves of at least `ALERT_RANK_DROP_THRESHOLD` places. These three events report what a move means, whatever its size. Each compares today's check with the previous check of the same app and keyword, so a keyword checked for the first time fires none of them, and adding keywords never floods a channel.
+`rank.dropped` and `rank.improved` report moves of at least `ALERT_RANK_DROP_THRESHOLD` places. These three events report what a move means, whatever its size. Each compares today's check with the previous check of the same app and keyword, so a keyword checked for the first time fires none of them, and adding keywords never floods a channel. After a day without a check the alert still compares with the previous check, and its sentence ends with "compared with the check on" and that day, so a move over two days does not read like a move overnight.
 
 | Event | Rule |
 | --- | --- |
@@ -173,11 +176,13 @@ Both events report a fact about one owned app and one day, read from what AsoBea
 
 `rating.dropped` compares the average rating the store shows for the home listing of an owned app, as stored with each snapshot, with the newest snapshot taken seven to ten days earlier. Both snapshots need at least 20 ratings, because below that one review moves the average by more than a tenth. The drop is counted in whole tenths of a star, so a fall from 4.64 to 4.55 is nine hundredths and raises nothing, while 4.66 to 4.55 is one tenth. The alert is stored with the snapshot that shows the drop, so it fires once per deeper drop even when the first attempt to send it fails.
 
+The alert names the release the drop followed. It walks back through the releases since the earlier snapshot, newest first, and names the newest one the drop was not already visible before. A release is dated by the day the store reports, or by the day AsoBeast first captured it. A release counts as visible before when the last rating captured after the earlier snapshot and before the release was already a tenth below the earlier average, because a release after the drop started did not cause it. A dip that recovered before the release does not count. So a hotfix shipped after the rating started to fall is passed over for the release before it. Nothing is named when the drop was visible before every release, or when the app is back on the version the earlier snapshot showed. The rating decline action in the [Action Center](/guides/action-center) walks back through releases the same way, but over its own 14 days rather than the seven to ten days since the earlier snapshot, so the action can name a release that shipped 12 days ago when the alert names none. On the App Store, ratings are counted per country, so the alert also lists the other markets whose displayed average fell by at least a tenth over the same days, each with at least 20 ratings at both ends and a reading within two days of each end, the five deepest falls at most. AsoBeast captures a market listing only where the app tracks keywords, so markets appear only there. Google Play shows one rating worldwide and names the release only. The rating decline action in the [Action Center](/guides/action-center) lists the markets the same way over its own 14 days.
+
 Each channel chooses how big a drop it wants with the **Rating drop threshold** control in Settings, which appears while **Rating dropped** is ticked. Over the API it is `ratingDropTenths`, an integer from 1 to 10 on a webhook or an email alert. Omitted means 1, a tenth of a star, and a `PATCH` without it leaves it as it is.
 
 A fall stays visible in a seven day comparison for seven days. So a drop is reported the day it appears and again only when it grows, never on the days it merely persists. Growing is measured from the snapshot the drop is compared with: a rating that recovers part of the way and then falls back to the depth already reported raises nothing, and one that falls deeper is reported again. A channel with a threshold of 3 tenths hears the day the drop reaches 3 tenths and every day it deepens past it.
 
-When the snapshots show that a new version shipped in between, the alert names it. The alert links to the open **Investigate falling review scores** action when there is one, and to the reviews page otherwise. That Action Center rule reads review scores rather than the displayed average and stays as it is. Only the home market is judged.
+The alert links to the open **Investigate falling review scores** action when there is one, and to the reviews page otherwise. That Action Center rule reads review scores rather than the displayed average and stays as it is. Only the home market is judged.
 
 ### Review spikes
 
@@ -192,6 +197,18 @@ When the snapshots show that a new version shipped in between, the alert names i
 A sync raises the spike only when the reviews it inserted carried the day over the line, so a later sync of the same day never raises it twice. The spike is stored together with those reviews, so it is sent even when the first attempt fails or Redis is briefly unreachable, and two syncs running at once raise it once. The theme is read before the reviews are stored; when it cannot be read, the alert goes out with `topTheme` empty. The payload carries `count`, `median`, `threshold`, `lowShare` (the share at or below `ALERT_REVIEW_SCORE_MAX`), `lowScoreMax` and `topTheme`, the first theme of the day's reviews when one stands out.
 
 In batched delivery both are deduplicated per app and day and folded into the owned app report as **Rating drops** and **Review spikes** groups. Instant delivery sends each as it happens. Both appear in the delivery log like any event.
+
+## Store funnel spikes
+
+`funnel.browse_spike`, `funnel.install_spike` and `funnel.new_market` tell you that far more people than usual found or installed an owned app, which is often how a featuring first shows. They need a [connected store console](/guides/store-funnel#connect-a-store-console) and use the levels and the final days described in [Spike days](/guides/store-funnel#spike-days). AsoBeast judges the total and every country after each report sync and sends one alert per event, app and day.
+
+- A featuring that spreads over several countries is one alert. A browse or install spike stays quiet when the total or any country had one in the seven days before. A new country alerts each time.
+- The sentence names the total when the total jumped, or the country when exactly one country jumped with it; the total then stays in the webhook payload. The alert also lists up to five countries with the highest numbers, each with its usual level.
+- The first sync after connecting only sets the starting point, so the history it brings raises nothing. Replacing the key connects again: it syncs at once and starts over the same way. A console already connected when you upgraded to the version that added these alerts starts there too, so spike days the Store funnel card and the rankings chart show from before the upgrade were never alerted. After that, no day older than two weeks is judged.
+- On Google Play a day waits until both the traffic source file and the country file cover it, so a late file does not hide a spike. A day whose file is still missing after 12 days is judged without it.
+- The alert says that the numbers jumped, not why. It adds a story when the store page listed a new one between a day before and three days after, and otherwise a featuring nomination you submitted for that day.
+
+In batched delivery the three wait for the next daily report and are folded into the owned app report as a **Store funnel spikes** group.
 
 ## Delisted apps and unlisted markets
 
@@ -217,7 +234,7 @@ Verify the signature by computing an HMAC-SHA256 of the raw request body with yo
 
 ### Which endpoints a webhook may reach
 
-A webhook url must be `http` or `https`, must not embed credentials, and must resolve to a public address. Loopback, private, carrier grade NAT, link local and cloud metadata ranges are refused, in both their IPv4 and their IPv6 mapped forms. When the subscription is saved, a literal address in a refused range and a name that can only be local, such as one without a dot or one ending in `.local` or `.internal`, are refused at once. Every address a hostname resolves to is checked on the socket as it connects, so a hostname that resolves to an internal address, at save time or only later, is refused at delivery and recorded as not delivered. Redirects are never followed, which keeps the payload and its signature on the origin you registered.
+A webhook url must be `http` or `https`, must not embed credentials, and must resolve to a public address. Loopback, private, carrier grade NAT, link local and cloud metadata ranges are refused, in their IPv4 form and in their IPv6 mapped and IPv4 compatible forms. When the subscription is saved, a literal address in a refused range and a name that can only be local, such as one without a dot or one ending in `.local` or `.internal`, are refused at once. Every address a hostname resolves to is checked on the socket as it connects, so a hostname that resolves to an internal address, at save time or only later, is refused at delivery and recorded as not delivered. Redirects are never followed, which keeps the payload and its signature on the origin you registered.
 
 A name that only resolves inside a network is refused the same way. That covers a bare hostname such as `hooks` or `n8n`, `localhost`, and any name ending in `.local`, `.localhost`, `.internal` or `.home.arpa`. The error names the host and says it resolves inside this network.
 
@@ -243,7 +260,8 @@ A granular event looks like this.
     "priority": "high",
     "impact": 71,
     "firstSeenAt": "2026-07-30T03:10:00.000Z",
-    "reopened": false
+    "reopened": false,
+    "country": "us"
   },
   "keyword": { "id": "cl…", "text": "budget planner" },
   "evidence": {
@@ -259,7 +277,9 @@ A granular event looks like this.
 }
 ```
 
-A milestone and an overtake look like this. `rank.first` carries `position` and `depth` instead of the move. `fromDepth` and `toDepth` are the depths those two checks reached, usually about 30 on Google Play. `resultCount` fields carry meaning only at 0, which says the store lists no apps for the search on that side: a drop carries `toResultCount`, an improvement carries `fromResultCount`, a milestone can carry both, and an overtake carries none because both apps sat in the same search.
+`action.country` is the market the action is about, which can differ from the app's home market in `app.country`. An event stored before it existed leaves it out; read `app.country` then.
+
+A milestone and an overtake look like this. `rank.first` carries `position` and `depth` instead of the move. `fromDepth` and `toDepth` are the depths those two checks reached, usually about 30 on Google Play. `resultCount` fields carry meaning only at 0, which says the store lists no apps for the search on that side: a drop carries `toResultCount`, an improvement carries `fromResultCount`, a milestone can carry both, and an overtake carries none because both apps sat in the same search. `rank.dropped`, `rank.improved`, `rank.milestone` and `rank.overtaken` also carry `fromDate`, the UTC day of the check they compare with, only when that check is older than the day before. Confirmed alerts never carry it.
 
 ```json
 {
@@ -308,7 +328,7 @@ A new review carries the author as well.
 }
 ```
 
-A rating drop carries both averages, both rating counts and both days. `dropTenths` is the drop in whole tenths, `version` the version that shipped in between or `null`, and `actionId` the open rating decline action or `null`.
+A rating drop carries both averages, both rating counts and both days. `dropTenths` is the drop in whole tenths, `version` the newest version that shipped in between or `null`, `release` the release the drop followed, with its `version` and its `releasedOn` day, `markets` the App Store markets whose rating also fell, and `actionId` the open rating decline action or `null`. `release` and `markets` are left out when there is nothing to name. `release.version` differs from `version` when a later release shipped after the drop began.
 
 ```json
 {
@@ -324,6 +344,8 @@ A rating drop carries both averages, both rating counts and both days. `dropTent
   "toDate": "2026-11-03",
   "dropTenths": 2,
   "version": "2.4",
+  "release": { "version": "2.4", "releasedOn": "2026-10-30" },
+  "markets": [{ "country": "de", "from": 4.6, "to": 4.3, "ratingCount": 320 }],
   "actionId": null
 }
 ```
@@ -342,6 +364,23 @@ A review spike carries the day and the numbers it was judged by.
   "lowShare": 0.71,
   "lowScoreMax": 2,
   "topTheme": { "phrase": "crash on launch", "kind": "complaint", "mentions": 9 }
+}
+```
+
+A store funnel spike carries the day, the total when it jumped, or `null`, and the countries that jumped. `usual` is the median of the 28 days before. `evidence` is `{ "kind": "story", "title": … }`, `{ "kind": "nomination" }` or `null`.
+
+```json
+{
+  "event": "funnel.browse_spike",
+  "occurredAt": "2026-12-03T05:31:00.000Z",
+  "app": { "id": "cm1a", "name": "My App", "store": "APP_STORE", "country": "us" },
+  "date": "2026-11-30",
+  "total": { "value": 18612, "usual": 1658 },
+  "markets": [
+    { "country": "de", "value": 14210, "usual": 310 },
+    { "country": "at", "value": 1904, "usual": 42 }
+  ],
+  "evidence": { "kind": "story", "title": "Apps for a calmer day" }
 }
 ```
 
@@ -461,7 +500,7 @@ The button, the logo, the settings link and the unsubscribe link are built from 
 
 A daily update lists the five biggest rank moves of each group and up to 20 rows in every other section. A longer section ends with a link to the page that lists every row, `See all 32`, or with the count of the rows left out when `WEB_PUBLIC_URL` is unset. When the report would grow past what Gmail shows before clipping, the HTML part shows fewer rows per section and fewer competitors per app, while the plain text part keeps its rows. Listing changes name each field the way App Store Connect and the Play Console do, and an icon change reads `Icon changed` instead of printing the image address.
 
-Each card opens with the app icon, the app name linking to its page in AsoBeast, and its store and storefront, so a competitor card reads `Competitor · App Store · US`. A rank move lines up as the keyword, the move and what it crossed. An icon change shows the previous and the new icon side by side, and the plain text part reads `Icon changed`. Dates read like `24 Oct 2026` in UTC, and an instant alert adds the minute, `24 Oct 2026, 03:10 UTC`.
+Each card opens with the app icon, the app name linking to its page in AsoBeast, and its store and storefront, so a competitor card reads `Competitor · App Store · US`. A rank move lines up as the keyword, the move and what it crossed. An icon change shows the previous and the new icon side by side, and the plain text part reads `Icon changed`. Dates read like `24 Oct 2026` in UTC, and an instant alert adds the minute, `24 Oct 2026, 03:10 UTC`. Alert and digest emails state times in UTC, whatever time zone you chose.
 
 ### Report order
 

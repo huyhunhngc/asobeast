@@ -123,6 +123,70 @@ describe('lintShortDescription', () => {
       ),
     ).toEqual([]);
   });
+
+  it('exempts title words inside a covered tracked phrase while still warning on stray repeats', () => {
+    const overlapCtx = {
+      titleWords: ['habit', 'tracker', 'daily'],
+      trackedKeywords: ['habit tracker'],
+    };
+
+    expect(
+      rules(
+        lintShortDescription(
+          'Habit tracker utility for organizing routines and personal goals.',
+          overlapCtx,
+        ),
+      ),
+    ).toEqual([]);
+
+    expect(
+      rules(
+        lintShortDescription(
+          'Fast utility for organizing routines, reminders and personal goals.',
+          overlapCtx,
+        ),
+      ),
+    ).toEqual(['no-tracked-keyword']);
+
+    const strayIssues = lintShortDescription(
+      'Habit tracker utility for organizing daily routines and goals.',
+      overlapCtx,
+    );
+    expect(
+      strayIssues.map((issue) => [
+        issue.rule,
+        issue.severity,
+        issue.offendingText,
+      ]),
+    ).toEqual([['repeats-title-word', 'warn', 'daily']]);
+
+    const mixedIssues = lintShortDescription(
+      'Habit tracker utility for organizing habit routines and personal goals.',
+      overlapCtx,
+    ).filter((issue) => issue.rule === 'repeats-title-word');
+    expect(
+      mixedIssues.map((issue) => [
+        issue.rule,
+        issue.severity,
+        issue.offendingText,
+      ]),
+    ).toEqual([['repeats-title-word', 'warn', 'habit']]);
+  });
+
+  it('still warns on a single tracked brand word that appears in the title', () => {
+    const brandCtx = {
+      titleWords: ['habitica', 'habit', 'tracker'],
+      trackedKeywords: ['habitica', 'habit tracker'],
+    };
+
+    const issues = lintShortDescription(
+      'Habitica helps you build daily routines, milestones and personal goals.',
+      brandCtx,
+    );
+    expect(
+      issues.map((issue) => [issue.rule, issue.severity, issue.offendingText]),
+    ).toEqual([['repeats-title-word', 'warn', 'habitica']]);
+  });
 });
 
 describe('store policy terms', () => {
@@ -145,6 +209,30 @@ describe('store policy terms', () => {
       );
     },
   );
+
+  it('reads no policy term in a Google Play title that is the name of the app', () => {
+    expect(
+      rules(
+        lintTitle('Free Fire', 30, 'GOOGLE_PLAY', {
+          ownNames: ['Garena', 'com', 'dts', 'freefireth'],
+        }),
+      ),
+    ).not.toContain('policy-term');
+    expect(
+      lintTitle('Free Fire', 30, 'GOOGLE_PLAY').filter(
+        (issue) => issue.rule === 'policy-term',
+      ),
+    ).toEqual([
+      expect.objectContaining({ severity: 'error', offendingText: 'free' }),
+    ]);
+    expect(
+      rules(
+        lintTitle('Best Habit Tracker', 30, 'GOOGLE_PLAY', {
+          ownNames: ['com', 'habit'],
+        }),
+      ),
+    ).toContain('policy-term');
+  });
 
   it('flags emoji in a Google Play title', () => {
     expect(rules(lintTitle('Habit Tracker 🎯', 30, 'GOOGLE_PLAY'))).toContain(
@@ -174,6 +262,49 @@ describe('store policy terms', () => {
     'The best way to build habits',
   ])('flags "%s" as a short description', (text) => {
     expect(rules(lintShortDescription(text, {}, 80))).toContain('policy-term');
+  });
+
+  const policySeverity = (issues: LintIssue[]) =>
+    issues.find((issue) => issue.rule === 'policy-term')?.severity;
+
+  it.each([
+    ['Best Habit Tracker', 'error'],
+    ['Habit Tracker #1', 'error'],
+    ['Top Habits', 'error'],
+    ['Free Habit App', 'error'],
+    ['New Habit Coach', 'warn'],
+    ['Habit Sale', 'warn'],
+    ['Zillow: Homes for Sale & Rent', 'warn'],
+    ['Top Gear: Car Magazine', 'warn'],
+  ])('rates "%s" on Google Play as %s', (title, severity) => {
+    expect(policySeverity(lintTitle(title, 30, 'GOOGLE_PLAY'))).toBe(severity);
+  });
+
+  it.each([
+    ['Download now and build habits', 'error'],
+    ['The #1 habit tracker', 'error'],
+    ['Install now for streaks', 'error'],
+    ['The best way to build habits', 'warn'],
+    ['Find homes for sale and rent near you', 'warn'],
+    ['Notes 50% off sale', 'error'],
+  ])('rates the short description "%s" as %s', (text, severity) => {
+    expect(policySeverity(lintShortDescription(text, {}, 80))).toBe(severity);
+  });
+
+  it('words a warning as advice and keeps the term as the offending text', () => {
+    expect(
+      lintShortDescription(
+        'Find homes for sale and rent near you',
+        {},
+        80,
+      ).find((issue) => issue.rule === 'policy-term'),
+    ).toEqual({
+      rule: 'policy-term',
+      severity: 'warn',
+      message:
+        '"sale" may read as a claim on Google Play; keep it out of a sentence that sells.',
+      offendingText: 'sale',
+    });
   });
 });
 
@@ -365,12 +496,42 @@ describe('lintKeywordField', () => {
     expect(rules(lintKeywordField('gym,habit'))).not.toContain('short-keyword');
   });
 
+  it('leaves a two character word of a spaceless script alone', () => {
+    expect(rules(lintKeywordField('写真,カメラ'))).not.toContain(
+      'short-keyword',
+    );
+    expect(rules(lintKeywordField('게임,사진'))).not.toContain('short-keyword');
+  });
+
+  it('leaves a short keyword with a digit alone', () => {
+    expect(rules(lintKeywordField('3d,scanner'))).not.toContain(
+      'short-keyword',
+    );
+    expect(rules(lintKeywordField('5g'))).not.toContain('short-keyword');
+  });
+
+  it('still flags a short latin word', () => {
+    expect(
+      lintKeywordField('tv,gym').filter(
+        (issue) => issue.rule === 'short-keyword',
+      ),
+    ).toEqual([
+      {
+        rule: 'short-keyword',
+        severity: 'warn',
+        message:
+          '"tv" is shorter than 3 characters; App Store Connect may ignore it.',
+        offendingText: 'tv',
+      },
+    ]);
+  });
+
   it('counts a character outside the bmp once against the limit and the minimum', () => {
     expect(rules(lintKeywordField('𠮷'.repeat(100)))).not.toContain(
       'over-limit',
     );
     expect(rules(lintKeywordField('𠮷'.repeat(101)))).toContain('over-limit');
-    expect(rules(lintKeywordField('𠮷野'))).toContain('short-keyword');
+    expect(rules(lintKeywordField('a𐐷'))).toContain('short-keyword');
   });
 });
 

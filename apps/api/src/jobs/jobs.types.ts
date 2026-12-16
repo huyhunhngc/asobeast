@@ -65,6 +65,7 @@ export const JOBS = {
   SPIDER_PROBE: 'spider-probe',
   DISCOVER_KEYWORD: 'discover-keyword',
   KEYWORD_DISCOVERY: 'keyword-discovery',
+  STORE_INDEX: 'store-index',
   DETECT_LOCALIZATION: 'detect-localization',
   SYNC_REVIEWS: 'sync-reviews',
   DELIVER_ALERT: 'deliver-alert',
@@ -140,8 +141,11 @@ export interface DeliverEmailPayload extends WorkspaceJobPayload {
   payload: AlertPayload;
 }
 
+export type CheckOrigin = 'requested' | 'scheduled';
+
 export interface CheckKeywordPayload extends WorkspaceJobPayload {
   keywordId: string;
+  origin?: CheckOrigin;
 }
 
 export interface InspectKeywordPayload extends WorkspaceJobPayload {
@@ -198,6 +202,10 @@ export function utcDateKey(date = new Date()): string {
 
 export function dailyCompleteJobId(date: string): string {
   return `daily-complete~${date}`;
+}
+
+export function dailyRunJobId(date: string): string {
+  return `daily-run~${date}`;
 }
 
 export interface SyncStoreReportsPayload extends WorkspaceJobPayload {

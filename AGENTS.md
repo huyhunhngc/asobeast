@@ -4,7 +4,7 @@
 
 **asobeast** is an open source, self hosted ASO (App Store Optimization) toolkit: it imports an app from a store URL, snapshots its metadata, tracks keywords and their daily rankings per market, scores keywords (traffic, difficulty, opportunity) and serves it all through a Next.js frontend, a NestJS API and an MCP server. Both stores are live (App Store and Google Play), and every store request runs on the host. An app is one tracking entity with a home storefront (`app.country`); each tracked keyword carries its own country.
 
-**The compatibility promise constrains every change.** The HTTP contract, the `@asobeast/shared` contract types and the MCP tool surface stay compatible for the whole `1.x` line. Adding is fine (an endpoint, an optional field, a tool); removing, renaming or narrowing what a request accepts or a response guarantees needs `2.0.0`. Environment variables, the database schema and internal modules are outside the promise; schema changes ship as forward Prisma migrations.
+**The compatibility promise constrains every change.** The HTTP contract, the `@asobeast/shared` contract types and the MCP tool surface stay compatible throughout a major version. Adding is fine (an endpoint, an optional field, a tool, a value of a response enum, which a client skips when it does not know it); removing, renaming or narrowing what a request accepts or a response guarantees needs the next major version. Environment variables, the database schema and internal modules are outside the promise; schema changes ship as forward Prisma migrations.
 
 ## Where the rules live
 
@@ -24,6 +24,9 @@ This file holds what applies everywhere. The detailed rules live in `.claude/rul
 - `.claude/rules/reviews.md`: domain rule 21. Read when you touch reviews, replies or translations.
 - `.claude/rules/store-connect.md`: domain rule 23. Read when you touch store console connections or the funnel.
 - `.claude/rules/checklist.md`: domain rule 27. Read when you touch the workspace checklist.
+- `.claude/rules/store-index.md`: domain rule 28. Read when you touch the store index, a store provider's search or `SerpCapture`.
+- `.claude/rules/shelves.md`: domain rule 29. Read when you touch the You Might Also Like rows or the pages that recommend an app.
+- `.claude/rules/i18n.md`: the interface language decisions. Read when you touch the locale, a message catalog or the language of a sentence, an email or an alert.
 - `.claude/rules/mcp.md`: shared code rule 7 and domain rule 10. Read when you touch either MCP transport or the tool catalog.
 
 ### Frontend rules index
@@ -32,7 +35,7 @@ This file holds what applies everywhere. The detailed rules live in `.claude/rul
 2. The query cache owns freshness: keys, options and invalidation live in `src/lib/queries.ts`; `router.refresh()` is banned.
 3. The URL is the state through `nuqs` parsers in `src/lib/search-params.ts`; transient input and per viewer preferences are the listed exceptions.
 4. Every segment has `loading.tsx` and `error.tsx`; `useSuspenseQuery` sits under a local `Suspense`; on demand dialogs, sheets and popovers read with `useQuery` and `InlineQueryError`.
-5. Domain rendering: a `null` position renders `>` its row's depth, or `No apps` when the check counted zero listed apps, never `0`; dates are UTC; no engine worded date times or storefront names; prices go through `formatPrice`.
+5. Domain rendering: a `null` position renders `>` its row's depth, or `No apps` when the check counted zero listed apps, never `0`; days are UTC and say so beside a local time; an instant, and its date, reads in the viewer's zone and clock through `LocalTime`; no engine worded date times, zones or storefront names; prices go through `formatPrice`.
 6. Theming and accessibility: focus never falls to `body`, a running request keeps its control focusable with `aria-disabled`, and text sits in its own `<span>` so a page translator cannot break React.
 7. The shell is a sidebar, and each page picks one width utility from `src/styles/layout.css`.
 8. Charts go through the chart system in `src/components/charts/`.
@@ -53,7 +56,7 @@ This file holds what applies everywhere. The detailed rules live in `.claude/rul
 10. Both MCP surfaces need a token; read tools are `GET`; write tools live only in `MCP_WRITE_TOOLS` and list only for a write scoped token.
 11. The admin surfaces carry their own gate and answer `404`; the platform operator is `isPlatformOperator`, never `role === 'owner'`.
 12. The Action Center is deterministic; a fingerprint excludes every volatile magnitude, and AI only summarizes an existing action.
-13. A request never waits on Redis through a BullMQ connection; it goes through `FailFastRedis`, and boot and shutdown never wait on Redis.
+13. A request never waits on Redis through a BullMQ connection; it goes through `FailFastRedis`, and boot and shutdown never wait on Redis. A daily run is claimed once per UTC day in `DailyRun`.
 14. Every AI call goes through `AiGateway` and spends the monthly allowance; a spent allowance answers `429`, never `402`.
 15. A keyword import is validated by the server and only adds or resumes keywords.
 16. Screenshot captions are read on the host, never by OpenAI or a downloaded language pack, and are never an indexed field.
@@ -68,6 +71,8 @@ This file holds what applies everywhere. The detailed rules live in `.claude/rul
 25. A keyword's class comes from one matcher, `classifyKeyword`; only the owner overrides it; a competitor brand is never proposed for the own listing.
 26. Keyword discovery never scores, never writes a position history and never spends keyword room.
 27. The workspace checklist is derived on read; the workspace stores only a goal and a dismissal.
+28. The store index is scored once a night from stored search results and never across a search source change; a search change bumps `SEARCH_REVISION`, which also holds the Action Center's position rules for their windows, and nothing shows the index yet.
+29. A You Might Also Like row is written only by `ShelfRecorder` from the page its capture already read, never by an extra store request; the read covers tracked pages only.
 
 ## Tech stack
 
@@ -75,7 +80,7 @@ This file holds what applies everywhere. The detailed rules live in `.claude/rul
 - **apps/api:** NestJS, Prisma with PostgreSQL 18, BullMQ with Redis 8, Jest and Supertest.
 - **apps/web:** Next.js App Router with Tailwind, talking to the API over HTTP; Vitest and Playwright.
 - **apps/mcp:** stdio MCP server built with tsup, tested with Vitest. Both MCP surfaces run `@modelcontextprotocol/server@2.4.0` and serve protocol `2026-07-28` alongside the 2025 revisions.
-- **packages/shared** (`@asobeast/shared`, tsup cjs, esm and dts), **packages/mcp-tools** (`@asobeast/mcp-tools`), **packages/typescript-config**.
+- **packages/shared** (`@asobeast/shared`, tsup cjs, esm and dts), **packages/mcp-tools** (`@asobeast/mcp-tools`), **packages/messages** (`@asobeast/messages`), **packages/typescript-config**.
 - Scraping: `@perttu/app-store-scraper` and `@mradex77/google-play-scraper`, both behind the `StoreProvider` interface.
 - Screenshot text: `tesseract.js` 7 with bundled `@tesseract.js-data/*` models and `sharp`, behind the `OcrEngine` interface.
 - Docker Compose for development services and self hosting.
@@ -91,6 +96,7 @@ apps/web/e2e/        Playwright specs and mock-api.mts, a typed mock API on port
 apps/mcp/src/        stdio MCP server; tools/ registers the shared catalog
 packages/shared/     contract types, Store union, URL parser, constants, setup contract
 packages/mcp-tools/  the one MCP tool catalog both transports register
+packages/messages/   message catalogs the API words its prose from, one folder per locale
 docs/                Mintlify site published at docs.asobeast.com
 docker-compose*.yml  dev services, the built stack, the published image stack, the tunnel and Portainer overlays
 ```
@@ -107,6 +113,7 @@ pnpm build
 pnpm lint && pnpm test          # lint never writes; pnpm --filter api lint:fix is the only lint that rewrites
 pnpm --filter api test:e2e      # supertest e2e, providers mocked, separate REDIS_DB
 pnpm --filter api test:isolation # two workspace tenancy isolation suite, blocking in CI
+pnpm bench                      # BENCH_SIZE=S|M|L; seeds a _bench database and times every read route, see CONTRIBUTING.md
 pnpm --filter web test:e2e      # playwright against the mock api on port 4100
 pnpm --filter web exec playwright install chromium webkit  # once, before the first browser run
 pnpm --filter api db:migrate    # prisma migrate dev
@@ -124,16 +131,16 @@ pnpm format:check               # prettier; the pre-commit hook formats staged f
 - Scopes: `repo` (workspace level), `api`, `web`, `mcp`, `shared`, `docker`, `ci`, `docs` (the Mintlify site), `deps`, `deps-dev`, and the API domain scopes `db`, `providers`, `apps`, `keywords`, `rankings`, `scoring`, `competitors`, `analytics`, `jobs`, `audit`, `metadata`, `changes`, `alerts`, `auth`, `actions`, which always mean code inside `apps/api`.
 - Subject: imperative, lowercase, no trailing period, at most 72 characters. One logical change per commit; the body says only what a reviewer cannot infer from the diff.
 - Before every commit: `pnpm lint && pnpm test` green, plus `pnpm build` when configs or dependencies changed.
-- Before a pull request is ready, in this order: run the code review skills from `agent-skills` and make sure everything is correct, every edge case is handled, there are no errors or bugs and the code quality is very good; run `/open-code-review:review` against `main`; then have a Sonnet 5.5 subagent run manual QA of the plan's functionality and its edge cases, through `agent-browser` where it can. A fix made in any pass reruns both code reviews, so the last review covers the final diff. Before each release: the same full review over everything since the last tag, plus regression testing through `dogfood` and `playwright-cli`. `CONTRIBUTING.md` holds the details.
+- Before a pull request is ready, in this order: run the code review skills from `agent-skills` and make sure everything is correct, every edge case is handled, there are no errors or bugs and the code quality is very good; run `/open-code-review:review` against `main`; then have a Sonnet 5.5 subagent run manual QA of the plan's functionality and its edge cases, through `agent-browser` where it can. A fix made in any pass reruns both code reviews, so the last review covers the final diff. Before each release: the same full review over everything since the last tag, plus the L benchmark and regression testing through `dogfood` and `playwright-cli`. `CONTRIBUTING.md` holds the details.
 - A pull request description follows `.github/PULL_REQUEST_TEMPLATE.md` and fits on one screen (about 250 words outside `<details>`): what a person notices first, at least one screenshot (`gh pr create --attach` or `gh pr edit --attach`, `gh` 2.99 or later; from a fork see `CONTRIBUTING.md`) whenever the web app looks or behaves differently, at most three points worth a look, and what was checked by hand and what was not. It becomes the squash commit body, so it never copies CI pass counts or restates the implementation.
 - Never commit `.env` files, `node_modules`, `dist`, `.next` or `.turbo`. The `pre-commit` hook formats staged files and `commit-msg` runs commitlint; `--no-verify` only in an emergency, explained in the pull request.
 
 ### Release policy
 
-- `1.x` takes normal feature work: a `feat` bumps the minor, a `fix` the patch.
+- A major version line takes normal feature work: a `feat` bumps the minor, a `fix` the patch.
 - Every `fix` includes a regression test written from the reported symptom, observed failing for that reason before the fix: a unit spec for logic, API e2e for a contract or guard, Playwright for a user visible flow.
 - Every release a person notices gets a plain language entry in `apps/web/src/lib/whats-new/` (no code, paths, variables, issue numbers or internal names; `release-notes.test.ts` enforces it). A `feat` the interface shows adds its line under the next version in the same pull request; an entry newer than the running version stays hidden until Release Please bumps it, and the release pull request corrects its date. `CHANGELOG.md` stays the technical record.
-- Release Please owns tags, versions and `CHANGELOG.md`; never cut a release by hand while the pipeline is healthy. A forced manual release bumps the six manifests and `.release-please-manifest.json` together and pushes the matching `v` tag; `.github/scripts/verify-release-state.sh` fails the Release workflow otherwise (`docs/operations/release-recovery.mdx`).
+- Release Please owns tags, versions and `CHANGELOG.md`; never cut a release by hand while the pipeline is healthy. A forced manual release bumps the seven manifests and `.release-please-manifest.json` together and pushes the matching `v` tag; `.github/scripts/verify-release-state.sh` fails the Release workflow otherwise (`docs/operations/release-recovery.mdx`).
 - The upgrade and backup drills start from `UPGRADE_FROM_TAG` (`v1.0.0`), so every drill applies each migration added since the first release; CI skips the drill steps when the baseline is the commit under test.
 
 ## Coding conventions
@@ -182,7 +189,7 @@ Decompose by responsibility, not by syntactic kind: the target is fewer concepts
 
 ## What NOT to do
 
-- No breaking change to the HTTP contract, the `@asobeast/shared` contract types or the MCP tool surface inside `1.x`; add alongside instead.
+- No breaking change to the HTTP contract, the `@asobeast/shared` contract types or the MCP tool surface inside a major version; add alongside instead.
 - No hand cut release while the pipeline is healthy; no `fix` without a regression test observed failing first.
 - No store calls in tests; providers are mocked in unit and e2e tests.
 - No manual SQL migrations; always `prisma migrate dev`.
@@ -190,12 +197,16 @@ Decompose by responsibility, not by syntactic kind: the target is fewer concepts
 - No OpenAI call and no CDN language download to read screenshot text; no screenshot caption in `uncovered`, the keyword field suggestion or an Action Center rule.
 - No MCP tool that changes data outside `MCP_WRITE_TOOLS`, none listed to a token that is not write scoped, and none that calls a route the web app does not already use.
 - No `KeywordMetric` or `KeywordRanking` written by a discovery check, and no discovery check on a competitor or a delisted app.
+- No `ShelfEntry` written outside `ShelfRecorder`, no store request made for a shelf, and no claim that the pages read cover the whole store.
 - No keyword field editor outside the metadata page, and no keyword field written outside `KeywordFieldWriter`; the keywords page only reports.
 - No market added by guessing availability; suggestions come from declared languages and a market is seeded only by `MarketSeedService`.
 - No chart fetched outside `ChartCaptureService.captureToday`, and no `CategoryRank` written from a provider call.
 - No console credential read outside `StoreConnectionService.openAppStore` and `openPlay`, no store report request outside the `store-connect` queue, and no estimate where Apple or Google report nothing.
 - No review reply written outside `ReviewRepliesService` and `ReviewReplyAssistant`, no review translation written outside `ReviewTranslator`, no review reply posted outside `ReviewReplyPoster` or without a person's click, and no AI draft or translation that bypasses `AiGateway`.
-- No `app.delisted`, `app.unlisted_market`, `rating.dropped` or `review.spike` alert dispatched through `AlertsDispatcher` or written outside `AlertOutbox.record` in the transaction of its fact, and no instant enqueue of one outside `InstantAlertRelay`.
+- No `app.delisted`, `app.unlisted_market`, `rating.dropped`, `review.spike` or `funnel.*` alert dispatched through `AlertsDispatcher` or written outside `AlertOutbox.record` in the transaction of its fact, and no instant enqueue of one outside `InstantAlertRelay`.
 - No trial stamped on a workspace outside the Stripe projection, no trial offered outside `TrialOffers`, no read of `TrialClaim` outside `CrossTenantAccess`.
 - No sentence on the billing wall, the trial bar, the trust row or the FAQ outside `lib/plan-choice.ts`, `lib/order-summary.ts`, `lib/paywall-faq.ts` and `planRenewalTerms` in `@asobeast/shared`; no claim on the wall the documentation does not make; no Checkout Elements and no `payment_method_types` on a session while the instance sells through Managed Payments.
+- No route, MCP tool or web read of `StoreIndexDay` before thresholds are set, and no store search change without a `SEARCH_REVISION` bump.
+- No API prose localized from `Accept-Language` or for a token request, and no locale literal outside a message catalog or the locale module (`packages/shared/src/locale.ts`).
+- No sentence assembled from worded fragments once it lives in a catalog, and no `#`, `number`, `date` or `time` in a catalog message.
 - No comments inside code. DRY, KISS, clean code.

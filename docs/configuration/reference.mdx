@@ -31,6 +31,7 @@ Write a comment on its own line in these files. Compose reads `KEY=   # note` as
 | `REDIS_PORT` | `6380` | No | Redis port |
 | `REDIS_DB` | `0` | No | Redis database index for the queues. The end to end suite uses a separate index |
 | `PORT` | `4000` | No | Port the API listens on |
+| `REQUEST_STATEMENT_TIMEOUT_MS` | `20000` | No | Longest a single database statement may run while it serves an HTTP or MCP request. PostgreSQL stops a statement that runs longer and the request answers `503` with `Retry-After`, so a slow page nobody waits for any more cannot keep the database busy. The default sits under the MCP gateway's 25 seconds and the web proxy's `API_PROXY_TIMEOUT_MS` (30 seconds): keep it at least 5 seconds under both if you raise it, or the caller gives up first and the statement runs on for nobody. A `statement_timeout` set on the database itself also stops jobs and migrations, so leave the database default alone. A transaction that asks for a longer timeout keeps it. Background jobs, the daily run, retention, store index scoring and migrations are never limited. `0` turns the limit off |
 | `DEFAULT_COUNTRY` | `us` | No | Home storefront used when an import URL carries no country segment |
 | `LOG_LEVEL` | `debug`, and `log` in the Compose stack | No | One of `error`, `warn`, `log`, `debug`, `verbose`. Logs are JSON in production and human readable in development, and every line inside a request or job carries its workspace and correlation id. Compose lowers it to `log` because `debug` records every request, and container logs rotate at 10 MB across 3 files |
 | `ACCOUNT_DELETION_GRACE_DAYS` | `7` | No | Days a scheduled workspace deletion stays reversible. The retention job erases the workspace on the first run after the grace period ends |
@@ -38,16 +39,17 @@ Write a comment on its own line in these files. Compose reads `KEY=   # note` as
 
 ## Scheduling
 
-Every cron expression is evaluated in UTC. A `CRON_` value anywhere on this page that is not a cron expression refuses to boot, rather than leaving that schedule and every one registered after it silently unscheduled. The one exception is an empty `CRON_STORE_CANARY` or `CRON_STORE_STATUS`, which removes that schedule. See [The daily pipeline and rate limits](/concepts/pipeline).
+Every cron expression is evaluated in UTC. A `CRON_` value anywhere on this page that is not a cron expression refuses to boot, rather than leaving that schedule and every one registered after it silently unscheduled. The exception is an empty `CRON_STORE_CANARY`, `CRON_STORE_STATUS`, `CRON_LOCALIZATION_SWEEP`, `CRON_DISCOVERY` or `CRON_STORE_INDEX`, which removes that schedule. See [The daily pipeline and rate limits](/concepts/pipeline).
 
 | Variable | Default | Required | Effect |
 | --- | --- | --- | --- |
-| `CRON_DAILY` | `0 3 * * *` | No | Starts the daily pipeline. Batched alerts flush after its processing completes, not on a clock |
+| `CRON_DAILY` | `0 3 * * *` | No | Starts the daily pipeline, at most once per UTC day. See [what happens when the instance was down](/concepts/pipeline#what-happens-when-the-instance-was-down). Batched alerts flush after its processing completes, not on a clock |
 | `CRON_SCORING` | `0 4 * * 0` | No | Recomputes popularity and difficulty weekly on Sunday |
 | `CRON_RETENTION` | `0 5 * * *` | No | Prunes rows past their retention window |
 | `CRON_AUDIT` | `0 6 * * *` | No | Writes the daily audit score snapshot |
 | `CRON_LOCALIZATION_SWEEP` | `0 7 * * 1` | No | Probes the store once a week for the localizations every App Store app ships, so a localization added later is found and a removed one comes back only if the store still serves it. An empty value removes the schedule. See [Which localizations does an app ship?](/concepts/countries#which-localizations-does-an-app-ship) |
 | `CRON_DISCOVERY` | `30 7 * * 1` | No | Finds, once a week for every primary app, the keywords the app ranks for that it does not track yet, within a fixed number of store searches per app. An empty value removes the schedule |
+| `CRON_STORE_INDEX` | `30 0 * * *` | No | Scores, for every store and country, how far the search results moved on each UTC day that closed, from the results already captured. Fills up to seven missed days. Shows nothing yet. An empty value removes the schedule |
 | `CRON_DIGEST` | `0 8 * * 1` | No | Sends the weekly digest webhook on Monday |
 | `CRON_PROXY_SYNC` | `0 2 * * *` | No | Reconciles the egress proxy pool against the provider. Never scheduled while `PROXY_PROVIDER` is `none` |
 | `CRON_STORE_CANARY` | `0 2,8,14,20 * * *` | No | Asks each store whether it still parses, one hour before the daily run so the day's first collection meets a known state. An empty value removes the schedule and switches the canary off. See [Recover from a broken store parser](/operations/scraper-breakage) |
@@ -63,7 +65,9 @@ Raising either value risks the host IP address being throttled by the store. See
 
 ## Egress proxy pool
 
-Optional. With `PROXY_PROVIDER` left at `none` every store request leaves from the host address, which is what a self-hosted instance wants. Point it at a provider only when one address cannot carry the collection volume.
+Optional. With `PROXY_PROVIDER` left at `none` every store request leaves from the host address, which is what a self-hosted instance wants. Point it at a provider when one address cannot carry the collection volume, or when you track Google Play keywords outside the host's country, because Google Play ranks a search by the country it comes from.
+
+Webshare is the supported provider. Get its proxies through [the AsoBeast referral link](https://asobeast.com/webshare).
 
 | Variable | Default | Required | Effect |
 | --- | --- | --- | --- |
@@ -136,7 +140,7 @@ See [Work the Action Center](/guides/action-center).
 
 | Variable | Default | Required | Effect |
 | --- | --- | --- | --- |
-| `ACTIONS_MAX_OPEN_PER_APP` | `20` | No | New actions one generation run may open per app, highest impact first. Existing open and snoozed actions always refresh |
+| `ACTIONS_MAX_OPEN_PER_APP` | `20` | No | New and returning actions one generation run may open per app, highest impact first. Existing open and snoozed actions always refresh |
 | `ACTIONS_SNOOZE_MAX_DAYS` | `90` | No | Furthest a snooze may be set into the future |
 
 ## Screenshot captions
@@ -155,8 +159,9 @@ See [Read screenshot captions](/guides/screenshot-captions).
 | Variable | Default | Required | Effect |
 | --- | --- | --- | --- |
 | `RETENTION_RANKINGS_DAYS` | `365` | No | Prunes keyword positions older than N days |
-| `RETENTION_SERP_DAYS` | `90` | No | Prunes SERP entries older than N days |
+| `RETENTION_SERP_DAYS` | `90` | No | Prunes SERP entries older than N days, and the Google Play short descriptions kept from keyword scores and inspections 16 days later |
 | `RETENTION_SERP_DEEP_DAYS` | `30` | No | Prunes SERP entries below the top 10 older than N days; `0` keeps them as long as `RETENTION_SERP_DAYS` |
+| `RETENTION_SHELF_DAYS` | `365` | No | Prunes the You Might Also Like reads and rows older than N days. `0` keeps forever |
 | `RETENTION_SNAPSHOTS_DAYS` | `180` | No | Prunes app snapshots older than N days. The newest snapshot per app and market is always kept |
 | `RETENTION_CATEGORY_RANKS_DAYS` | `365` | No | Prunes category ranks older than N days |
 | `RETENTION_CHARTS_DAYS` | `365` | No | Prunes top chart captures older than N days. `0` keeps forever |
@@ -164,7 +169,7 @@ See [Read screenshot captions](/guides/screenshot-captions).
 | `RETENTION_DELIVERIES_DAYS` | `30` | No | Prunes alert delivery log rows older than N days |
 | `RETENTION_ALERT_EVENTS_DAYS` | `30` | No | Prunes completed alert claims older than N days. Unfinished claims are always retained |
 | `RETENTION_AUDIT_SCORES_DAYS` | `0` | No | Prunes audit score history older than N days |
-| `RETENTION_ACTIONS_DAYS` | `180` | No | Prunes closed action items only. Open and snoozed actions are never pruned by age |
+| `RETENTION_ACTIONS_DAYS` | `180` | No | Prunes closed action items only, and only when their rule has not fired for that long. Open and snoozed actions are never pruned by age |
 | `RETENTION_AI_CALLS_DAYS` | `400` | No | Days the AI call ledger is kept. Never prunes the current month, which the monthly AI allowance still counts. `0` keeps forever |
 | `RETENTION_STORE_REPORTS_DAYS` | `35` | No | Days a downloaded store console report file is kept so it can be read again after a parser change. The funnel rows built from it are never pruned by age. `0` keeps forever, which is not recommended because the files grow with every app and day |
 | `RETENTION_BILLING_EVENTS_DAYS` | `90` | No | Days to keep stored Stripe webhook payloads, which carry customer billing details. `0` keeps them forever |
@@ -175,6 +180,7 @@ See [Read screenshot captions](/guides/screenshot-captions).
 | Variable | Default | Required | Effect |
 | --- | --- | --- | --- |
 | `NODE_ENV` | `development` | No | `development`, `test` or `production`. The Docker image sets `production`, which turns on the configuration guards below |
+| `PSEUDO_LOCALE` | Empty | No | `true` lets a signed in browser ask for the test language `en-XA`, which rewrites every sentence that already lives in a message catalog so untranslated text stands out. `false` refuses it. Empty speaks it everywhere except in production. Meant for development and for tests against a production build. Any other value is refused at startup. The web app reads a variable of the same name, see [Web configuration](/configuration/web) |
 
 Two combinations are individually valid and jointly unsafe, so the API refuses to start on them rather than logging a warning nobody reads. Five more warn at startup. See [Hosting and network exposure](/security/hosting).
 
@@ -281,6 +287,12 @@ These live in the root `.env` and are read by Compose, not by the API directly.
 | `ASOBEAST_PORT` | `3001` | No | Host port number the web container's port 3000 is published on, such as `3002`. Change it when another service already uses 3001. It takes a port number only: an address such as `127.0.0.1:3002` makes the default `WEB_PUBLIC_URL` unreadable, and the API refuses to boot with a message that names `ASOBEAST_PORT`. The default `WEB_PUBLIC_URL` follows it. The tunnel overlay publishes no port, so it has no effect there |
 | `WEB_PUBLIC_URL` | `http://localhost:` and `ASOBEAST_PORT` | No | Passed to the API container in place of any value in `apps/api/.env`, which `pnpm dev` reads on port 3000. Unset, it follows `ASOBEAST_PORT`. Set it to the origin a person would type when a proxy or another host serves the stack. The tunnel overlay replaces it with `https://` and `ASOBEAST_DOMAIN` |
 | `TRUST_PROXY` | `0` | No | Hops you control in front of the web app. The tunnel overlay pins `1` for the web app whatever this file says, because the tunnel is always exactly one hop. Set it yourself when you run `cloudflared` on the host or bring your own proxy |
+| `POSTGRES_MEMORY_LIMIT` | `512M` | No | Memory ceiling of the `postgres` container, in Compose units such as `3G`. Raise the settings below with it. See [Sizing PostgreSQL](/operations/capacity#sizing-postgresql) |
+| `POSTGRES_SHARED_BUFFERS` | `96MB` | No | PostgreSQL's own page cache, in PostgreSQL units such as `1GB`; a bare number counts 8 kB blocks. A quarter to a third of `POSTGRES_MEMORY_LIMIT`. It is taken as pages are used, so a value above the ceiling starts and is killed later under load |
+| `POSTGRES_EFFECTIVE_CACHE_SIZE` | `4GB` | No | How much of the database the planner assumes sits in memory, PostgreSQL's default. It allocates nothing. Set it to about three quarters of `POSTGRES_MEMORY_LIMIT`, never above, because the container's cache lives under that ceiling |
+| `POSTGRES_WORK_MEM` | `4MB` | No | Memory each sort or hash of a query may take before it spills to disk; a bare number counts kB. One query can take it several times, and every connection can run one, so raise it in small steps |
+| `POSTGRES_MAINTENANCE_WORK_MEM` | `32MB` | No | Memory for `VACUUM`, `ANALYZE` and index builds, which run in the background and during migrations |
+| `POSTGRES_SLOW_QUERY_MS` | `2000` | No | Statements slower than this many whole milliseconds are written to the `postgres` log, without the values bound to them; a value written into the statement text is logged with it. `-1` turns it off. See [Find slow queries](/operations/capacity#find-slow-queries) |
 | `TUNNEL_TOKEN` | None | With the tunnel overlay | Token of the Cloudflare Tunnel you created in the dashboard. Read only by `docker-compose.tunnel.yml` |
 | `ASOBEAST_DOMAIN` | None | With the tunnel overlay | Public hostname attached to that tunnel. Becomes `WEB_PUBLIC_URL` |
 

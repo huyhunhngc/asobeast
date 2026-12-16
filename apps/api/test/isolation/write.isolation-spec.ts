@@ -419,6 +419,10 @@ describe('Write isolation', () => {
   });
 
   it('cannot move a user into another workspace through any account route', async () => {
+    const before = await fixture.db.user.findUniqueOrThrow({
+      where: { id: fixture.a.userId },
+      select: { timeZone: true },
+    });
     await fixture.a.agent
       .post('/auth/password')
       .send({
@@ -433,11 +437,44 @@ describe('Write isolation', () => {
       .send({ current: 'supersecret1', next: 'supersecret2' })
       .expect(200);
 
+    await fixture.a.agent
+      .patch('/auth/me/preferences')
+      .send({ timeZone: 'UTC', workspaceId: fixture.b.id })
+      .expect(400);
+
     const user = await fixture.db.user.findUniqueOrThrow({
       where: { id: fixture.a.userId },
-      select: { workspaceId: true },
+      select: { workspaceId: true, timeZone: true },
     });
     expect(user.workspaceId).toBe(fixture.a.id);
+    expect(user.timeZone).toBe(before.timeZone);
+    await expect(
+      fixture.db.user.count({
+        where: { workspaceId: fixture.b.id, timeZone: { not: null } },
+      }),
+    ).resolves.toBe(0);
+  });
+
+  it('writes a time preference to the caller alone', async () => {
+    await fixture.a.agent
+      .patch('/auth/me/preferences')
+      .send({ timeZone: 'Europe/Warsaw', clockFormat: '24h' })
+      .expect(200);
+
+    await expect(
+      fixture.db.user.findUniqueOrThrow({
+        where: { id: fixture.a.userId },
+        select: { timeZone: true, clockFormat: true },
+      }),
+    ).resolves.toEqual({ timeZone: 'Europe/Warsaw', clockFormat: '24h' });
+    await expect(
+      fixture.db.user.count({
+        where: {
+          workspaceId: fixture.b.id,
+          OR: [{ timeZone: { not: null } }, { clockFormat: { not: null } }],
+        },
+      }),
+    ).resolves.toBe(0);
   });
 
   it('asks the verified owner of another workspace to confirm like any stranger', async () => {
@@ -538,5 +575,31 @@ describe('Write isolation', () => {
       });
       await clearRateLimitCounters(fixture.app);
     }
+  });
+
+  it('keeps an app folder out of another workspace', async () => {
+    await fixture.a.agent
+      .patch(`/app-folders/${fixture.b.folderId}`)
+      .send({ name: 'Hacked' })
+      .expect(404);
+
+    await fixture.a.agent
+      .delete(`/app-folders/${fixture.b.folderId}`)
+      .expect(404);
+
+    await fixture.a.agent
+      .put(`/apps/${fixture.a.appleAppId}/folder`)
+      .send({ folderId: fixture.b.folderId })
+      .expect(404);
+
+    await fixture.a.agent
+      .put(`/apps/${fixture.b.appleAppId}/folder`)
+      .send({ folderId: fixture.a.folderId })
+      .expect(404);
+
+    const bFolder = await fixture.db.appFolder.findUniqueOrThrow({
+      where: { id: fixture.b.folderId },
+    });
+    expect(bFolder.name).toBe(`${fixture.b.id} folder`);
   });
 });

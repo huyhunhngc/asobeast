@@ -68,6 +68,10 @@ export const EnvSchema = z.object({
     .string()
     .min(1)
     .default('postgresql://asobeast:asobeast@localhost:5433/asobeast'),
+  REQUEST_STATEMENT_TIMEOUT_MS: z.preprocess(
+    blankAsUndefined,
+    z.coerce.number().int().min(0).max(2_147_483_647).default(20_000),
+  ),
   REDIS_HOST: z.string().min(1).default('localhost'),
   REDIS_PORT: z.coerce.number().int().positive().default(6380),
   REDIS_DB: z.coerce.number().int().min(0).default(0),
@@ -108,6 +112,7 @@ export const EnvSchema = z.object({
   RETENTION_RANKINGS_DAYS: z.coerce.number().int().min(0).default(365),
   RETENTION_SERP_DAYS: z.coerce.number().int().min(0).default(90),
   RETENTION_SERP_DEEP_DAYS: z.coerce.number().int().min(0).default(30),
+  RETENTION_SHELF_DAYS: z.coerce.number().int().min(0).default(365),
   RETENTION_SNAPSHOTS_DAYS: z.coerce.number().int().min(0).default(180),
   RETENTION_CATEGORY_RANKS_DAYS: z.coerce.number().int().min(0).default(365),
   RETENTION_CHARTS_DAYS: z.coerce.number().int().min(0).default(365),
@@ -151,6 +156,7 @@ export const EnvSchema = z.object({
   CRON_AUDIT: cronPattern('0 6 * * *'),
   CRON_LOCALIZATION_SWEEP: optionalCronPattern('0 7 * * 1'),
   CRON_DISCOVERY: optionalCronPattern('30 7 * * 1'),
+  CRON_STORE_INDEX: optionalCronPattern('30 0 * * *'),
   SMTP_HOST: z.string().optional(),
   SMTP_PORT: z.coerce.number().int().positive().default(587),
   SMTP_SECURE: z
@@ -275,6 +281,10 @@ export const EnvSchema = z.object({
   LOG_LEVEL: z
     .enum(['error', 'warn', 'log', 'debug', 'verbose'])
     .default('debug'),
+  PSEUDO_LOCALE: z.preprocess(
+    blankAsUndefined,
+    z.enum(['true', 'false']).optional(),
+  ),
 });
 
 export type Env = z.infer<typeof EnvSchema>;

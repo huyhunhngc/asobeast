@@ -10,7 +10,8 @@ import {
   LONG_TITLE,
   RTL_SUBTITLE,
 } from "./changes-fixtures.mts";
-import { formatDate, formatDayMonth } from "../src/lib/format";
+import { layoutBox } from "./layout-box.mts";
+import { formatDay, formatDayMonth } from "../src/lib/format";
 
 const [RECENT, MEASURED, OLDER, UNANCHORED] = APP_1_CHANGE_IMPACT.items;
 
@@ -21,7 +22,7 @@ const changeRow = (page: Page, changedOn: string) =>
   impactCard(page)
     .getByRole("listitem")
     .filter({
-      has: page.getByRole("heading", { level: 3, name: formatDate(changedOn) }),
+      has: page.getByRole("heading", { level: 3, name: formatDay(changedOn) }),
     });
 
 const windowTile = (page: Page, changedOn: string, days: number) =>
@@ -72,14 +73,15 @@ test("the impact card lists every change newest first above the timeline", async
 
   const card = impactCard(page);
   await expect(card.getByRole("heading", { level: 3 })).toHaveText(
-    APP_1_CHANGE_IMPACT.items.map((item) => formatDate(item.changedOn)),
+    APP_1_CHANGE_IMPACT.items.map((item) => formatDay(item.changedOn)),
   );
   await expect(card).toContainText(
     "4 changes to your listing in the last 90 days",
   );
   const recent = changeRow(page, RECENT.changedOn);
-  await expect(recent.getByText("Title", { exact: true })).toBeVisible();
-  await expect(recent.getByText("Description", { exact: true })).toBeVisible();
+  await expect(
+    recent.getByText("Title and Description", { exact: true }),
+  ).toBeVisible();
 
   const cardBox = await card.boundingBox();
   const timelineBox = await timeline(page).boundingBox();
@@ -91,7 +93,7 @@ test("pending windows say when they become measurable", async ({ page }) => {
 
   for (const impact of RECENT.windows) {
     await expect(windowTile(page, RECENT.changedOn, impact.days)).toContainText(
-      `Measurable on ${formatDate(impact.targetDate)}`,
+      `Measurable on ${formatDay(impact.targetDate)}`,
     );
   }
 });
@@ -103,18 +105,16 @@ test("a measured window shows the visibility and keyword movement", async ({
 
   const [week] = MEASURED.windows;
   const tile = windowTile(page, MEASURED.changedOn, 7);
-  await expect(tile).toContainText(
-    `Measured on ${formatDate(week.measuredOn)}`,
-  );
+  await expect(tile).toContainText(`Measured on ${formatDay(week.measuredOn)}`);
   for (const text of [
-    "38.4 → 42.1",
+    "26.6 → 42.1",
     "2 improved, 1 declined",
     "1 started ranking",
     "5 keywords checked on both days",
   ]) {
     await expect(tile).toContainText(text);
   }
-  await expect(tile.getByLabel("up 3.7 in visibility")).toBeVisible();
+  await expect(tile.getByLabel("up 15.5 in visibility")).toBeVisible();
   await expect(tile.getByLabel("up 3 positions")).toBeVisible();
 });
 
@@ -124,7 +124,7 @@ test("a window names the later change that falls inside it", async ({
   await page.goto("/apps/app-1/changes");
 
   await expect(windowTile(page, MEASURED.changedOn, 14)).toContainText(
-    `Another change on ${formatDate(RECENT.changedOn)} falls inside this window.`,
+    `Another change on ${formatDay(RECENT.changedOn)} falls inside this window.`,
   );
 });
 
@@ -133,7 +133,7 @@ test("unmeasured windows and unanchored changes say why", async ({ page }) => {
 
   const [, fortnight] = OLDER.windows;
   await expect(windowTile(page, OLDER.changedOn, 14)).toContainText(
-    `No rank check near ${formatDate(fortnight.targetDate)}`,
+    `No rank check near ${formatDay(fortnight.targetDate)}`,
   );
   const unanchored = changeRow(page, UNANCHORED.changedOn);
   await expect(unanchored).toContainText(
@@ -144,6 +144,24 @@ test("unmeasured windows and unanchored changes say why", async ({ page }) => {
     "Get taps300 → 270",
   );
 });
+
+for (const width of [900, 1060, 1280, 1440]) {
+  test(`a measured visibility value stays on one row at ${width}`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto("/apps/app-1/changes");
+
+    const value = windowTile(page, MEASURED.changedOn, 7)
+      .getByRole("definition")
+      .first();
+    const change = value.getByRole("img", { name: /in visibility$/ });
+    await expect(change).toBeVisible();
+    expect((await layoutBox(value)).height).toBe(
+      (await layoutBox(change)).height,
+    );
+  });
+}
 
 test("the timeline window drives the impact report", async ({ page }) => {
   await page.goto("/apps/app-1/changes");
@@ -318,10 +336,10 @@ test("the timeline marks the conversion change beside the day of a change", asyn
 
   await expect(
     timeline(page).getByRole("heading", { level: 2, name: /Conversion \+16%/ }),
-  ).toContainText(formatDate(OLDER.changedOn));
+  ).toContainText(formatDay(OLDER.changedOn));
   await expect(
     timeline(page).getByRole("heading", { level: 2, name: /Conversion -11%/ }),
-  ).toContainText(formatDate(UNANCHORED.changedOn));
+  ).toContainText(formatDay(UNANCHORED.changedOn));
   await expect(
     timeline(page).getByRole("heading", { level: 2, name: /Conversion/ }),
   ).toHaveCount(2);
@@ -373,7 +391,7 @@ test("the page opens with the newest change and the last measured effect", async
     `On ${formatDayMonth(RECENT.changedOn)}, you changed the title and description.`,
   );
   await expect(lede).toContainText(
-    `Your icon change of ${formatDayMonth(MEASURED.changedOn)} was followed by visibility up 3.7 after 7 days.`,
+    `Your icon change of ${formatDayMonth(MEASURED.changedOn)} was followed by visibility up 15.5 after 7 days.`,
   );
 });
 
@@ -396,7 +414,7 @@ test("the activity panel gives each app a lane and a mark opens its day", async 
   await expect(page).not.toHaveURL(/owner=|field=/);
   const day = timeline(page).getByRole("heading", {
     level: 2,
-    name: new RegExp(formatDate(MEASURED.changedOn)),
+    name: new RegExp(formatDay(MEASURED.changedOn)),
   });
   await expect(day).toBeFocused();
   await expect(day).toBeInViewport();
@@ -447,7 +465,7 @@ test("a day you changed the listing links its measured effect", async ({
   await page.goto("/apps/app-1/changes");
 
   const effect = timeline(page).getByRole("link", {
-    name: /Visibility up 3\.7 points after 7 days/,
+    name: /Visibility up 15\.5 points after 7 days/,
   });
   await expect(effect).toBeVisible();
   await effect.click();
@@ -456,7 +474,7 @@ test("a day you changed the listing links its measured effect", async ({
   await expect(
     impactCard(page).getByRole("heading", {
       level: 3,
-      name: formatDate(MEASURED.changedOn),
+      name: formatDay(MEASURED.changedOn),
     }),
   ).toBeInViewport();
 });
@@ -720,4 +738,55 @@ test("a market without keywords reads no effect in the opening sentence", async 
   await expect(lede).not.toContainText("visibility");
   await expect(lede).not.toContainText("measurable");
   await expect(timeline(page).getByText(/after 7 days/)).toHaveCount(0);
+});
+
+test("shows releases and price changes as separate marks on the activity chart", async ({
+  page,
+}) => {
+  await changeState(page, "busy");
+  await page.goto("/apps/app-1/changes");
+
+  const panel = activity(page);
+  const legend = panel.getByRole("list", { name: "Chart marks" });
+  await expect(legend.getByText("Release", { exact: true })).toBeVisible();
+  await expect(legend.getByText("Price", { exact: true })).toBeVisible();
+
+  const yourDayOne = panel.getByRole("button", {
+    name: /you changed 8 fields, including the version and price$/,
+  });
+  await expect(yourDayOne.locator('[data-kind="release"]')).toHaveCount(1);
+  await expect(yourDayOne.locator('[data-kind="price"]')).toHaveCount(1);
+
+  const rivalDayOne = panel.getByRole("button", {
+    name: /Rival Focus changed the title and price$/,
+  });
+  await expect(rivalDayOne.locator('[data-kind="price"]')).toHaveCount(1);
+  await expect(rivalDayOne.locator('[data-kind="release"]')).toHaveCount(0);
+
+  const deepWorkVersion = panel
+    .getByRole("button", {
+      name: /Deep Work Clock changed the version$/,
+    })
+    .first();
+  await expect(deepWorkVersion.locator('[data-kind="release"]')).toHaveCount(1);
+  await expect(deepWorkVersion.locator('[data-kind="price"]')).toHaveCount(0);
+
+  const svgs = panel.locator("button svg[data-kind]");
+  const count = await svgs.count();
+  expect(count).toBeGreaterThan(0);
+  for (let index = 0; index < count; index += 1) {
+    const svg = svgs.nth(index);
+    const svgBox = await svg.boundingBox();
+    const laneBox = await svg
+      .locator("xpath=ancestor::button/parent::*")
+      .boundingBox();
+    expect(svgBox).not.toBeNull();
+    expect(laneBox).not.toBeNull();
+    if (svgBox && laneBox) {
+      expect(svgBox.y).toBeGreaterThanOrEqual(laneBox.y);
+      expect(svgBox.y + svgBox.height).toBeLessThanOrEqual(
+        laneBox.y + laneBox.height,
+      );
+    }
+  }
 });

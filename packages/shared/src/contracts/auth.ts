@@ -6,6 +6,8 @@ import type {
   QuotaUsage,
 } from './plans';
 import type { BillingInterval, TrialOffer } from './billing';
+import type { Locale } from '../locale';
+import type { ClockFormat } from '../time-zone';
 
 export interface AuthStatus {
   billing: boolean;
@@ -21,6 +23,9 @@ export interface AuthUser {
   emailVerified: boolean;
   name: string | null;
   role: string;
+  locale?: Locale | null;
+  timeZone?: string | null;
+  clockFormat?: ClockFormat | null;
   plan: string;
   trialEndsAt: string | null;
   planExpiresAt: string | null;
@@ -79,6 +84,11 @@ export interface ChangePasswordRequest {
   next: string;
 }
 
+export interface UpdatePreferencesRequest {
+  timeZone?: string | null;
+  clockFormat?: ClockFormat | null;
+}
+
 export interface ApiTokenCreateRequest {
   name: string;
   scope?: ApiTokenScope;
@@ -105,6 +115,7 @@ export interface AccountPlan {
   trialRefused?: boolean;
   billingInterval?: BillingInterval | null;
   trialChargeFailed?: boolean;
+  everPaid?: boolean;
   cancelAtPeriodEnd: boolean;
   trialEndsAt: string | null;
   renewsAt: string | null;

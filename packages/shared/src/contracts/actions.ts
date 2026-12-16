@@ -2,6 +2,7 @@ import type { AiStatus } from './ai';
 import type { ScoreProvenance } from './keywords';
 import type { AuditCheckStatus } from './audit';
 import type { ChangeField } from './changes';
+import type { FallenMarketRating, ReleaseDay } from './listing-alerts';
 import type { MetadataField } from '../aso/limits';
 import type { Store } from '../index';
 
@@ -136,6 +137,28 @@ export interface ActionScope {
   keywordText: string | null;
 }
 
+export type PlacementBlock = string;
+
+export interface PlacementRemoval {
+  field: MetadataField;
+  words: string;
+}
+
+export interface ActionPlacement {
+  field: MetadataField;
+  words: string;
+  needs: number;
+  free: number;
+  room: boolean;
+  removes?: PlacementRemoval;
+  forms?: Record<string, string>;
+}
+
+export type KeywordHoldRule = Extract<
+  ActionRule,
+  'serp.hold_volatile' | 'rank.investigate_unexplained_drop'
+>;
+
 export interface KeywordAddUncoveredEvidence {
   rule: 'keyword.add_uncovered';
   opportunity: number;
@@ -149,6 +172,9 @@ export interface KeywordAddUncoveredEvidence {
   uncoveredFields: MetadataField[];
   keywordFieldCharsFree: number | null;
   scoreProvenance: ScoreProvenance | null;
+  placements?: ActionPlacement[];
+  blockedBy?: PlacementBlock[];
+  heldBy?: KeywordHoldRule;
 }
 
 export interface ActionSerpEntrant {
@@ -182,6 +208,7 @@ export interface KeywordPruneEvidence {
   traffic: number | null;
   relevance: number | null;
   dailyRequestsSaved: number;
+  checkedDepth?: number | null;
 }
 
 export interface ActionDroppedKeyword {
@@ -242,8 +269,11 @@ export interface ReviewsInvestigateThemeEvidence {
   previousMentions: number;
   negativeReviews: number;
   totalReviews: number;
+  previousTotalReviews?: number;
   ratingAvgDelta: number | null;
   sampleReviewIds: string[];
+  share?: number;
+  previousShare?: number;
 }
 
 export interface MarketImproveCountryEvidence {
@@ -270,6 +300,9 @@ export interface KeywordPushToTop10Evidence {
   opportunity: number | null;
   coveredFields: MetadataField[];
   strongFields: MetadataField[];
+  placements?: ActionPlacement[];
+  blockedBy?: PlacementBlock[];
+  heldBy?: KeywordHoldRule;
 }
 
 export interface MetadataFixLintIssue {
@@ -297,6 +330,7 @@ export interface RankInvestigateUnexplainedDropEvidence {
   droppedKeywords: ActionDroppedKeyword[];
   meanVolatility: number | null;
   lastOwnChangeAt: string | null;
+  since?: string;
 }
 
 export interface ActionOvertakenKeyword {
@@ -321,6 +355,10 @@ export interface CompetitorInvestigateOvertakeEvidence {
   keywords: ActionOvertakenKeyword[];
 }
 
+export interface RatingDeclineRelease extends ReleaseDay {
+  lowShare: number | null;
+}
+
 export interface ReviewsInvestigateRatingDeclineEvidence {
   rule: 'reviews.investigate_rating_decline';
   recentAverage: number;
@@ -333,6 +371,9 @@ export interface ReviewsInvestigateRatingDeclineEvidence {
   latestVersion: string | null;
   negativeShare: number;
   sampleReviewIds: string[];
+  release?: RatingDeclineRelease;
+  markets?: FallenMarketRating[];
+  since?: string;
 }
 
 export interface ReviewsReplyNegativeEvidence {
@@ -367,6 +408,11 @@ export interface ConversionInvestigateDropEvidence {
   getsAfter: number;
   conversionBefore: number | null;
   conversionAfter: number | null;
+  pageViewConversionBefore?: number | null;
+  pageViewConversionAfter?: number | null;
+  baselinePageViews?: number;
+  baselineGets?: number;
+  since?: string;
 }
 
 export interface ListingCppUnderperformsEvidence {
@@ -379,6 +425,7 @@ export interface ListingCppUnderperformsEvidence {
   pageConversion: number;
   defaultConversion: number;
   ratio: number;
+  pageConversionUpper?: number;
 }
 
 export type ActionEvidence =
@@ -636,8 +683,23 @@ export interface ActionOpenedPayload {
     impact: number;
     firstSeenAt: string;
     reopened: boolean;
+    country?: string;
   };
   keyword: { id: string; text: string } | null;
   evidence: ActionEvidence;
   link: string | null;
+}
+
+export interface DraftPreviewedAction {
+  rule: ActionRule;
+  country: string;
+  actionId: string | null;
+  keyword: string | null;
+  field: MetadataField | null;
+}
+
+export interface DraftActionPreview {
+  resolves: DraftPreviewedAction[];
+  opens: DraftPreviewedAction[];
+  held: DraftPreviewedAction[];
 }

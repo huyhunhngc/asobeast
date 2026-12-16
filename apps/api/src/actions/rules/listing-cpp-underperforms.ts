@@ -7,8 +7,10 @@ import {
   shiftDate,
 } from '../../store-connect/store-funnel';
 import type { ActionContext, ActionContextApp } from '../action-context';
+import { normalizeDiscriminator } from '../action-fingerprint';
 import { clampUnit } from '../action-impact';
 import type { ActionDetector, DetectedAction } from '../action-rule';
+import { wilsonUpperBound } from './wilson-bound';
 
 export const CPP_WINDOW_DAYS = 14;
 export const CPP_MIN_PAGE_VIEWS = 100;
@@ -32,8 +34,22 @@ const emptyTotals = (title: string): PageTotals => ({
   gets: 0,
 });
 
+interface PageGroup {
+  totals: PageTotals;
+  viewsBySpelling: Map<string, number>;
+}
+
 const isDefault = (title: string): boolean =>
-  title.trim().toLowerCase() === DEFAULT_PAGE_TITLE;
+  normalizeDiscriminator(title) === DEFAULT_PAGE_TITLE;
+
+const byCodeUnit = (left: string, right: string): number =>
+  Number(left > right) - Number(left < right);
+
+const mostViewedSpelling = (views: ReadonlyMap<string, number>): string =>
+  [...views.entries()].sort(
+    ([leftTitle, leftViews], [rightTitle, rightViews]) =>
+      rightViews - leftViews || byCodeUnit(leftTitle, rightTitle),
+  )[0][0];
 
 const conversionOf = (page: PageTotals): number | null =>
   funnelConversion(page.gets, page.pageViews);
@@ -41,24 +57,36 @@ const conversionOf = (page: PageTotals): number | null =>
 function totalsOf(app: ActionContextApp): PageTotals[] {
   const through = app.funnel.completeThrough;
   const from = shiftDate(through, 1 - CPP_WINDOW_DAYS);
-  const byTitle = new Map<string, PageTotals>();
+  const groups = new Map<string, PageGroup>();
   for (const day of app.funnel.pages) {
     if (day.date < from || day.date > through) continue;
-    const totals = byTitle.get(day.pageTitle) ?? emptyTotals(day.pageTitle);
-    totals.pageViews += day.pageViews;
-    totals.uniqueImpressions += day.uniqueImpressions;
-    totals.gets += day.gets;
-    byTitle.set(day.pageTitle, totals);
+    const key = normalizeDiscriminator(day.pageTitle);
+    const group = groups.get(key) ?? {
+      totals: emptyTotals(day.pageTitle),
+      viewsBySpelling: new Map<string, number>(),
+    };
+    group.totals.pageViews += day.pageViews;
+    group.totals.uniqueImpressions += day.uniqueImpressions;
+    group.totals.gets += day.gets;
+    group.viewsBySpelling.set(
+      day.pageTitle,
+      (group.viewsBySpelling.get(day.pageTitle) ?? 0) + day.pageViews,
+    );
+    groups.set(key, group);
   }
-  return [...byTitle.values()];
+  return [...groups.values()].map(({ totals, viewsBySpelling }) => ({
+    ...totals,
+    title: mostViewedSpelling(viewsBySpelling),
+  }));
 }
 
 function detection(
   app: ActionContextApp,
   page: PageTotals,
   shares: { defaultConversion: number; pageViews: number },
-  withheld: boolean,
+  pageConversionUpper: number | null,
 ): DetectedAction {
+  const withheld = pageConversionUpper === null;
   const pageConversion = conversionOf(page) ?? 0;
   const ratio =
     shares.defaultConversion > 0
@@ -74,6 +102,7 @@ function detection(
     pageConversion,
     defaultConversion: shares.defaultConversion,
     ratio: round(ratio),
+    ...(withheld ? {} : { pageConversionUpper: round(pageConversionUpper) }),
   };
   return {
     rule: 'listing.cpp_underperforms',
@@ -97,12 +126,20 @@ function detection(
 }
 
 function seenPages(app: ActionContextApp, recent: PageTotals[]): PageTotals[] {
-  const titles = new Set(app.funnel.pages.map((day) => day.pageTitle));
-  return [...titles]
-    .filter((title) => !isDefault(title))
+  const spellings = new Map<string, string>();
+  for (const { pageTitle } of app.funnel.pages) {
+    const key = normalizeDiscriminator(pageTitle);
+    const first = spellings.get(key);
+    if (first === undefined || byCodeUnit(pageTitle, first) < 0) {
+      spellings.set(key, pageTitle);
+    }
+  }
+  return [...spellings.entries()]
+    .filter(([key]) => key !== DEFAULT_PAGE_TITLE)
     .map(
-      (title) =>
-        recent.find((page) => page.title === title) ?? emptyTotals(title),
+      ([key, title]) =>
+        recent.find((page) => normalizeDiscriminator(page.title) === key) ??
+        emptyTotals(title),
     );
 }
 
@@ -122,11 +159,16 @@ function detectForApp(app: ActionContextApp): DetectedAction[] {
       !defaultConversion ||
       page.pageViews < CPP_MIN_PAGE_VIEWS
     ) {
-      return [detection(app, page, shares, true)];
+      return [detection(app, page, shares, null)];
     }
     const pageConversion = conversionOf(page) ?? 0;
     if (pageConversion / defaultConversion >= CPP_MAX_RATIO) return [];
-    return [detection(app, page, shares, false)];
+    const upper = wilsonUpperBound(page.gets, page.pageViews);
+    if (upper < defaultConversion * CPP_MAX_RATIO)
+      return [detection(app, page, shares, upper)];
+    return page.pageViews < CPP_CONFIDENCE_PAGE_VIEWS
+      ? [detection(app, page, shares, null)]
+      : [];
   });
 }
 

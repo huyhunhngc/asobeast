@@ -7,6 +7,7 @@ import {
   storeHealthOptions,
   workspaceDeletionOptions,
 } from "@/lib/queries";
+import { PhraseText } from "./LocalTime";
 import { NOTICE_LINK, NoticeLine } from "./notice-line";
 import { systemNotice } from "./system-notice";
 
@@ -33,7 +34,7 @@ export function SystemBanner() {
     >
       <p className="font-medium">{notice.title}</p>
       <p className="max-w-[110ch] text-muted-foreground">
-        <span>{notice.detail}</span>
+        <PhraseText phrase={notice.detail} />
         {notice.href ? (
           <>
             {" "}

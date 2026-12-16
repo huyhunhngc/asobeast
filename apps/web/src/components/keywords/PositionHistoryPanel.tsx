@@ -8,6 +8,10 @@ import { Button } from "@/components/ui/button";
 import { ChartNotice, ChartSkeleton } from "@/components/charts/ChartStates";
 import { CHART_HEIGHT } from "@/components/charts/theme";
 import {
+  useMissedDays,
+  usePartialDays,
+} from "@/components/charts/use-missed-days";
+import {
   failedRead,
   InlineQueryError,
 } from "@/components/layout/InlineQueryError";
@@ -17,6 +21,7 @@ import {
 } from "@/components/charts/pivot";
 import { RangePicker } from "@/components/rankings/RangePicker";
 import { changesOptions, rankingsOptions } from "@/lib/queries";
+import { changedFieldsLabel } from "@/lib/change-labels";
 import { formatDayMonth } from "@/lib/format";
 import { queryMarket } from "@/lib/market";
 import {
@@ -28,7 +33,6 @@ import {
 } from "@/lib/ranges";
 import { PositionHistoryChart } from "./PositionHistoryChart";
 import {
-  changedFieldsLabel,
   historyView,
   listingChangeDays,
   rankingsHistoryHref,
@@ -133,6 +137,8 @@ function PositionHistoryBody({
   changesRead,
   chart,
   view,
+  missedDays,
+  partialDays,
   chartRef,
 }: {
   keyword: TrackedKeywordItem;
@@ -143,6 +149,8 @@ function PositionHistoryBody({
   changesRead: ChangesRead;
   chart: RankingChartData | null;
   view: HistoryView | null;
+  missedDays: ReadonlySet<string>;
+  partialDays: ReadonlySet<string>;
   chartRef: RefObject<HTMLDivElement | null>;
 }) {
   if (chart && view) {
@@ -179,6 +187,8 @@ function PositionHistoryBody({
           line={view.line}
           best={keyword.bestPosition ?? null}
           changes={changes}
+          missedDays={missedDays}
+          partialDays={partialDays}
           label={`Position history of ${keyword.text}`}
           busy={read.isPlaceholderData}
           chartRef={chartRef}
@@ -234,6 +244,8 @@ export function PositionHistoryPanel({
   const chartRef = useRef<HTMLDivElement>(null);
   const bounds = presetToRange(range);
   const read = useRankingsRead(appId, keyword.keywordId, bounds);
+  const missedDays = useMissedDays(bounds);
+  const partialDays = usePartialDays(bounds);
   const changesRead = useChangesRead(appId, keyword, homeCountry, range);
   const chart = read.data
     ? buildRankingChart(
@@ -283,6 +295,8 @@ export function PositionHistoryPanel({
         changesRead={changesRead}
         chart={chart}
         view={view}
+        missedDays={missedDays}
+        partialDays={partialDays}
         chartRef={chartRef}
       />
     </>

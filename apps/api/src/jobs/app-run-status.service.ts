@@ -1,22 +1,20 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
-import { ConfigService } from '@nestjs/config';
 import { Store } from '@prisma/client';
 import { appRunTotals, type AppRunStatus } from '@asobeast/shared';
-import { startOfUtcDay } from '../analytics/analytics.support';
 import { EVERY_LISTING, listingMarket } from '../apps/listing';
 import { CollectionEligibility } from '../auth/collection-eligibility.service';
 import { CategoryRanksService } from '../category-ranks/category-ranks.service';
 import { rankedChartKey } from '../category-ranks/ranked-charts';
-import { Env } from '../config/env';
 import { PrismaService } from '../prisma/prisma.service';
+import { utcDay } from '../rankings/rankings.support';
 import { appRunStages, type StageCount } from './app-run-stages';
+import { captureDayFloor, captureWindowStart } from './capture-window';
 import { appFamilyMarketListings } from './daily-targets.service';
-import { previousDailyRun } from './daily-schedule';
 import { utcDateKey } from './jobs.types';
 import { runStateOf } from './run-state';
+import { RunTrigger } from './run-trigger';
 
 const HOUR_MS = 3_600_000;
-const DAY_MS = 24 * HOUR_MS;
 
 interface FamilyMember {
   id: string;
@@ -28,7 +26,7 @@ interface FamilyMember {
 
 interface RunApp extends FamilyMember {
   competitors: FamilyMember[];
-  tracked: { keyword: { country: string } }[];
+  tracked: { keywordId: string; keyword: { country: string } }[];
 }
 
 interface CaptureRow {
@@ -50,7 +48,7 @@ const listedIn = (member: FamilyMember | undefined, country: string): boolean =>
 export class AppRunStatusService {
   constructor(
     private readonly prisma: PrismaService,
-    private readonly config: ConfigService<Env, true>,
+    private readonly runTrigger: RunTrigger,
     private readonly categoryRanks: CategoryRanksService,
     private readonly eligibility: CollectionEligibility,
   ) {}
@@ -75,7 +73,7 @@ export class AppRunStatusService {
         },
         tracked: {
           where: { active: true },
-          select: { keyword: { select: { country: true } } },
+          select: { keywordId: true, keyword: { select: { country: true } } },
         },
       },
     });
@@ -83,12 +81,8 @@ export class AppRunStatusService {
       throw new NotFoundException(`App ${appId} not found`);
     }
 
-    const trigger =
-      previousDailyRun(this.config.get('CRON_DAILY', { infer: true }), now) ??
-      new Date(now.getTime() - DAY_MS);
-    const since = new Date(
-      Math.min(trigger.getTime(), startOfUtcDay(now).getTime()),
-    );
+    const { slot, startedAt } = await this.runTrigger.latest(now);
+    const since = captureWindowStart(slot, now);
     const [listings, keywords, categories, eligible] = await Promise.all([
       this.listings(app, since),
       this.keywords(app, since),
@@ -104,9 +98,9 @@ export class AppRunStatusService {
       state: runStateOf({
         tracked: totals.total,
         captured: totals.ready,
-        hoursSinceTrigger: (now.getTime() - trigger.getTime()) / HOUR_MS,
+        hoursSinceTrigger: (now.getTime() - startedAt.getTime()) / HOUR_MS,
       }),
-      startedAt: trigger.toISOString(),
+      startedAt: startedAt.toISOString(),
       lastCaptureAt: keywords.lastCaptureAt?.toISOString() ?? null,
       stages,
       paused: !eligible,
@@ -149,9 +143,9 @@ export class AppRunStatusService {
       SELECT COUNT(DISTINCT r."keywordId")::int AS captured,
              MAX(r."createdAt") AS "lastCaptureAt"
       FROM "KeywordRanking" r
-      JOIN "TrackedKeyword" t
-        ON t."keywordId" = r."keywordId" AND t."appId" = r."appId"
-      WHERE t."appId" = ${app.id} AND t."active" = true
+      WHERE r."appId" = ${app.id}
+        AND r."keywordId" = ANY(${app.tracked.map(({ keywordId }) => keywordId)}::text[])
+        AND r."date" >= ${captureDayFloor(since)}::date
         AND r."createdAt" >= ${since}
     `;
     return {
@@ -166,7 +160,11 @@ export class AppRunStatusService {
       (await this.categoryRanks.rankedCharts(appId)).map(rankedChartKey),
     );
     const rows = await this.prisma.categoryRank.findMany({
-      where: { appId, createdAt: { gte: since } },
+      where: {
+        appId,
+        date: { gte: utcDay(captureDayFloor(since)) },
+        createdAt: { gte: since },
+      },
       select: { collection: true, genre: true },
       distinct: ['collection', 'genre'],
     });

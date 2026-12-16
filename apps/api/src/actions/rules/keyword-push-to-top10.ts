@@ -1,11 +1,17 @@
 import {
-  KeywordCoverageRow,
   KeywordPushToTop10Evidence,
   MetadataField,
   Store,
   TrackedKeywordItem,
 } from '@asobeast/shared';
 import { fitsOwnListing } from '../../keywords/keyword-class';
+import {
+  KeywordPlacement,
+  placementPurpose,
+} from '../../metadata/keyword-placements';
+import { unreadCouldHold } from '../../metadata/keyword-coverage-judge';
+import type { ActionCoverageRow } from '../../metadata/listing-audit-builder';
+import { STRONG_FIELDS } from '../../metadata/strong-fields';
 import { median } from '../../scoring/curves';
 import { OPPORTUNITY_MIN_RELEVANCE } from '../../scoring/opportunity';
 import type {
@@ -13,11 +19,27 @@ import type {
   ActionContextApp,
   ActionRankingDay,
 } from '../action-context';
+import { actionFingerprint } from '../action-fingerprint';
 import { clampUnit, scoreImpact } from '../action-impact';
 import { ActionMarketMetadata, appListings } from '../action-market-metadata';
 import type { ActionDetector, DetectedAction } from '../action-rule';
+import { MarketPlan } from '../placement-plan';
+import { heldFirstWithin } from './held-first-within';
+import { accentSiblings, yieldsToRepresentative } from './accent-siblings';
+import { heldWhileLost, listingLost } from '../listing-loss';
+import { unreadListing } from '../unread-listing';
+import { HeldKeywords, heldKeywords, withHold } from './held-keywords';
+import { plannedUncovered, planKey } from './keyword-add-uncovered';
 import { detectKeywordDefend } from './keyword-defend';
-import { isVolatile } from './serp-volatility';
+import {
+  adviceFrom,
+  inFields,
+  isBlocked,
+  isClean,
+  PlacementAdvice,
+  planDetections,
+} from './placement-advice';
+import { groupStartOf, planGrouping } from './plan-groups';
 import { withinWindow } from './window';
 
 export const PUSH_MIN_POSITION = 11;
@@ -29,10 +51,6 @@ export const PUSH_MIN_RELEVANCE = OPPORTUNITY_MIN_RELEVANCE;
 export const PUSH_MAX_PER_APP = 5;
 export const PUSH_TREND_DAYS = 3;
 export const PUSH_WORSENING_POSITIONS = 2;
-export const PUSH_STRONG_FIELDS: Record<Store, readonly MetadataField[]> = {
-  APP_STORE: ['title', 'subtitle'],
-  GOOGLE_PLAY: ['title', 'shortDescription'],
-};
 
 const inBand = (position: number | null): position is number =>
   position !== null &&
@@ -79,15 +97,24 @@ function qualifies(
 }
 
 function weaklyCovered(
-  row: KeywordCoverageRow | undefined,
+  row: ActionCoverageRow | undefined,
   store: Store,
 ): MetadataField[] | null {
-  if (!row || row.uncovered || row.wordsSplit) return null;
+  if (!row || placementPurpose(row, store) !== 'strengthen') return null;
   const covered = row.fields
     .filter((field) => field.covered)
     .map((field) => field.field);
-  const strong = PUSH_STRONG_FIELDS[store];
-  return covered.some((field) => strong.includes(field)) ? null : covered;
+  return unreadCouldHold(row, STRONG_FIELDS[store]) || covered.length === 0
+    ? null
+    : covered;
+}
+
+function strongAdvice(
+  store: Store,
+  placements: readonly KeywordPlacement[],
+): PlacementAdvice {
+  const strong = placements.filter(inFields(STRONG_FIELDS[store]));
+  return adviceFrom(strong, strong.filter(isClean));
 }
 
 function candidate(
@@ -109,6 +136,10 @@ function candidate(
     app.store,
   );
   if (coveredFields === null) return null;
+  const advice = strongAdvice(
+    app.store,
+    market.placements.get(keyword.keywordId) ?? [],
+  );
 
   const evidence: KeywordPushToTop10Evidence = {
     rule: 'keyword.push_to_top10',
@@ -120,7 +151,8 @@ function candidate(
     relevance: keyword.relevance,
     opportunity: keyword.opportunity,
     coveredFields,
-    strongFields: [...PUSH_STRONG_FIELDS[app.store]],
+    strongFields: [...STRONG_FIELDS[app.store]],
+    ...advice,
   };
   return {
     rule: 'keyword.push_to_top10',
@@ -137,25 +169,86 @@ function candidate(
       confidence: history.daysInBand / PUSH_WINDOW_DAYS,
     },
     evidence,
+    ...(isBlocked(advice) ? { withheld: true as const } : {}),
   };
 }
 
 const impactOf = (detection: DetectedAction): number =>
   scoreImpact(detection.rule, detection.terms).impact;
 
+interface PushClaims {
+  claimed: ReadonlySet<string>;
+  holds: HeldKeywords;
+  plans: ReadonlyMap<string, MarketPlan>;
+}
+
+function withoutSiblings(
+  app: ActionContextApp,
+  candidates: readonly DetectedAction[],
+): DetectedAction[] {
+  const siblings = accentSiblings(app.trackedKeywords);
+  const candidateIds = new Set(
+    candidates.flatMap(({ keywordId }) => (keywordId ? [keywordId] : [])),
+  );
+  return candidates.filter(
+    ({ keywordId }) =>
+      !keywordId ||
+      !yieldsToRepresentative(siblings, keywordId, (id) =>
+        candidateIds.has(id),
+      ),
+  );
+}
+
+function unreadHeldSlots(
+  app: ActionContextApp,
+  candidates: readonly DetectedAction[],
+): number {
+  const candidateFingerprints = new Set(candidates.map(actionFingerprint));
+  return appListings(app)
+    .flatMap((market) =>
+      app.trackedKeywords.map((keyword) => ({
+        rule: 'keyword.push_to_top10' as const,
+        appId: app.id,
+        store: app.store,
+        country: market.country,
+        keywordId: keyword.keywordId,
+        discriminator: null,
+      })),
+    )
+    .filter((subject) => {
+      const fingerprint = actionFingerprint(subject);
+      return (
+        app.heldCappedFingerprints.has(fingerprint) &&
+        !candidateFingerprints.has(fingerprint) &&
+        !listingLost(app, subject.rule, subject.country) &&
+        unreadListing(app, subject)
+      );
+    }).length;
+}
+
 function detectForApp(
   app: ActionContextApp,
-  claimed: ReadonlySet<string>,
+  { claimed, holds, plans }: PushClaims,
   now: Date,
 ): DetectedAction[] {
-  const candidates = appListings(app).flatMap((market) =>
-    app.trackedKeywords
-      .map((keyword) => candidate(app, market, keyword, now))
-      .filter((detection): detection is DetectedAction => detection !== null),
+  const candidates = withoutSiblings(
+    app,
+    appListings(app).flatMap((market) =>
+      app.trackedKeywords
+        .map((keyword) => candidate(app, market, keyword, now))
+        .filter((detection): detection is DetectedAction => detection !== null)
+        .map((detection) => heldWhileLost(app, withHold(detection, holds))),
+    ),
   );
   const blocked = (detection: DetectedAction): boolean =>
-    claimed.has(`${app.id}:${detection.keywordId}`) ||
-    isVolatile(app.volatilityByKeyword.get(detection.keywordId ?? '') ?? null);
+    detection.withheld === true ||
+    claimed.has(`${app.id}:${detection.keywordId}`);
+  const heldSlots =
+    candidates.filter(
+      (detection) =>
+        blocked(detection) &&
+        app.heldCappedFingerprints.has(actionFingerprint(detection)),
+    ).length + unreadHeldSlots(app, candidates);
 
   const ranked = candidates
     .filter((detection) => !blocked(detection))
@@ -164,13 +257,21 @@ function detectForApp(
         impactOf(right) - impactOf(left) ||
         (left.keywordId ?? '').localeCompare(right.keywordId ?? ''),
     );
-  const kept = ranked.slice(0, PUSH_MAX_PER_APP);
-  return [
-    ...kept,
-    ...candidates
-      .filter((detection) => !kept.includes(detection))
-      .map((detection) => ({ ...detection, withheld: true as const })),
-  ];
+  return planDetections(
+    [
+      ...heldFirstWithin(
+        ranked,
+        app.heldCappedFingerprints,
+        PUSH_MAX_PER_APP - heldSlots,
+      ),
+      ...candidates
+        .filter(blocked)
+        .map((detection) => ({ ...detection, withheld: true as const })),
+    ],
+    (group) => plans.get(planKey(app.id, group)) ?? groupStartOf(app, group),
+    app.declinedKeywordFingerprints,
+    planGrouping(app),
+  ).detections;
 }
 
 export function detectKeywordPushToTop10(
@@ -178,11 +279,15 @@ export function detectKeywordPushToTop10(
   now: Date,
 ): DetectedAction[] {
   const claimed = new Set(
-    detectKeywordDefend(context, now).map(
-      (detection) => `${detection.appId}:${detection.keywordId}`,
-    ),
+    detectKeywordDefend(context, now)
+      .filter((detection) => !detection.withheld)
+      .map((detection) => `${detection.appId}:${detection.keywordId}`),
   );
-  return context.apps.flatMap((app) => detectForApp(app, claimed, now));
+  const holds = heldKeywords(context, now);
+  const plans = plannedUncovered(context, now, holds);
+  return context.apps.flatMap((app) =>
+    detectForApp(app, { claimed, holds, plans }, now),
+  );
 }
 
 export const keywordPushToTop10Detector: ActionDetector = {

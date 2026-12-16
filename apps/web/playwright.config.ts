@@ -5,6 +5,7 @@ const WEBKIT_SPECS = [
   "**/engine-hydration.spec.ts",
   "**/chart-image-engine.spec.ts",
   "**/share-card-engine.spec.ts",
+  "**/viewer-time-zone.spec.ts",
 ];
 const ACTION_STATE_SPECS = [
   "actions",
@@ -39,7 +40,11 @@ export default defineConfig({
   ],
   retries: process.env.CI ? 2 : 0,
   reporter: process.env.CI ? [["html", { open: "never" }], ["github"]] : "list",
-  use: { baseURL: "http://localhost:3000", trace: "on-first-retry" },
+  use: {
+    baseURL: "http://localhost:3000",
+    trace: "on-first-retry",
+    timezoneId: "UTC",
+  },
   webServer: [
     {
       command: "node e2e/mock-api.mts",
@@ -56,6 +61,7 @@ export default defineConfig({
         API_INTERNAL_URL: "http://localhost:4100",
         API_PROXY_TIMEOUT_MS: "2000",
         SENTRY_DSN: "",
+        PSEUDO_LOCALE: "true",
       },
     },
   ],

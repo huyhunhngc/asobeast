@@ -65,6 +65,19 @@ test("evidence is reachable by keyboard and shows the stored numbers", async ({
   await expect(dialog.getByText("66.5", { exact: true })).toBeVisible();
 });
 
+test("a rating decline names the release and the markets that also fell", async ({
+  page,
+}) => {
+  await page.goto("/actions?action=act-decline");
+
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByText("4.2.0 on Jul 20, 2026")).toBeVisible();
+  await expect(dialog.getByText("Low reviews on the release")).toBeVisible();
+  await expect(dialog.getByText("Also fell in")).toBeVisible();
+  await expect(dialog.getByText("Germany")).toBeVisible();
+  await expect(dialog.getByText("France")).toBeVisible();
+});
+
 test("a deep link opens the action's detail", async ({ page }) => {
   await page.goto("/actions?action=act-market");
 
@@ -237,6 +250,12 @@ test.describe("the queue toolbar", () => {
     page,
   }) => {
     await page.goto("/actions");
+    await page.getByRole("tab", { name: "Snoozed" }).click();
+
+    await expect(page).toHaveURL(/status=SNOOZED/);
+    await expect(page.locator(card("act-snoozed"))).toBeVisible();
+    await expect(page.locator(card("act-uncovered"))).toHaveCount(0);
+
     await page.getByRole("tab", { name: "Dismissed" }).click();
 
     await expect(page).toHaveURL(/status=DISMISSED/);
@@ -309,7 +328,7 @@ test.describe("generating the queue on demand", () => {
     await page.goto("/actions");
 
     await expect(page.getByText("Nothing to do right now")).toBeVisible();
-    const lastGenerated = page.getByText(/^Last generated /);
+    const lastGenerated = page.getByText(/^Last generated /).locator("..");
     const before = await lastGenerated.textContent();
     await page.getByRole("button", { name: "Generate now" }).click();
 

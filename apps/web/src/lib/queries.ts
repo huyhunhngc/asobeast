@@ -1,4 +1,6 @@
 import type {
+  AuthUser,
+  ChangeTimelineFilter,
   AdminConversionWindow,
   KeywordInspection,
   KeywordInspectionList,
@@ -38,6 +40,7 @@ import {
 import {
   getAnnotations,
   getFunnel,
+  getFunnelSpikes,
   getStoreConnections,
   getChart,
   listChartFollows,
@@ -64,6 +67,7 @@ import {
   getAlertsConfig,
   getApiTokens,
   getApp,
+  getAppFolders,
   getApps,
   getAudit,
   getAuditHistory,
@@ -84,6 +88,8 @@ import {
   getCompetitorDiscovery,
   getCompetitorSuggestions,
   getCompetitors,
+  getShelfPresence,
+  getCompetitorsSinceYesterday,
   getFirstRun,
   getAppRunStatus,
   getHealth,
@@ -105,12 +111,15 @@ import {
   getPortfolio,
   getPortfolioHistory,
   getPortfolioInsights,
+  getPeerComparison,
   getRankDistributionHistory,
   getRankings,
+  getRankingsComparison,
   getRatingsHistogram,
   getRatingsHistory,
   getRecentChanges,
   getRunStatus,
+  getDailyRuns,
   getStoreHealth,
   getAiStatus,
   getReviewReplyGuidelines,
@@ -160,6 +169,8 @@ export const appKeys = {
   funnelRoot: (id: string) => [...appKeys.detail(id), "funnel"] as const,
   funnel: (id: string, days: number, country?: string) =>
     [...appKeys.funnelRoot(id), days, ...marketKey(country)] as const,
+  funnelSpikes: (id: string, days: number, country?: string) =>
+    [...appKeys.funnelRoot(id), "spikes", days, ...marketKey(country)] as const,
   keywordsRoot: (id: string) => [...appKeys.detail(id), "keywords"] as const,
   compareRoot: (id: string) => [...appKeys.detail(id), "compare"] as const,
   competitorAnalysis: (id: string) =>
@@ -230,15 +241,29 @@ export const appKeys = {
       params,
       ...marketKey(country),
     ] as const,
+  peerComparison: (id: string, params: RangeParams, country: string) =>
+    [...appKeys.detail(id), "peer-comparison", params, country] as const,
+  rankingsCompareRoot: (id: string) =>
+    [...appKeys.rankingsRoot(id), "compare"] as const,
+  rankingsCompare: (id: string, days: RangeParams, country?: string) =>
+    [...appKeys.rankingsCompareRoot(id), days, ...marketKey(country)] as const,
   competitors: (id: string) => [...appKeys.detail(id), "competitors"] as const,
+  competitorsSinceYesterday: (id: string) =>
+    [...appKeys.competitors(id), "since-yesterday"] as const,
+  shelfPresence: (id: string) =>
+    [...appKeys.detail(id), "shelf-presence"] as const,
   discoveryRoot: (id: string) => [...appKeys.detail(id), "discovery"] as const,
   competitorSuggestions: (id: string) =>
     ["competitor-suggestions", id] as const,
   discovery: (id: string, days: number) =>
     [...appKeys.detail(id), "discovery", { days }] as const,
   changesRoot: (id: string) => [...appKeys.detail(id), "changes"] as const,
-  changes: (id: string, days: number, market?: string) =>
-    [...appKeys.detail(id), "changes", { days, market }] as const,
+  changes: (
+    id: string,
+    days: number,
+    market?: string,
+    filter?: ChangeTimelineFilter,
+  ) => [...appKeys.detail(id), "changes", { days, market, ...filter }] as const,
   annotations: (id: string) => [...appKeys.detail(id), "annotations"] as const,
   changeImpact: (id: string, days: number, country: string) =>
     [...appKeys.detail(id), "changes", "impact", { days, country }] as const,
@@ -363,6 +388,9 @@ export const webHealthKey = ["web-health"] as const;
 export const budgetKey = ["budget"] as const;
 
 export const runStatusKey = ["run-status"] as const;
+
+export const dailyRunsKey = (range: RangeParams) =>
+  ["daily-runs", range] as const;
 
 export const storeHealthKey = ["store-health"] as const;
 
@@ -515,6 +543,14 @@ export const apiTokensOptions = queryOptions({
   queryKey: apiTokenKeys.all,
   queryFn: getApiTokens,
 });
+
+export async function seedAuthUser(
+  client: QueryClient,
+  user: AuthUser,
+): Promise<void> {
+  await client.cancelQueries({ queryKey: authMeKey });
+  client.setQueryData(authMeKey, user);
+}
 
 export async function refetchAuth(client: QueryClient): Promise<void> {
   await client.cancelQueries({ queryKey: authMeKey });
@@ -760,6 +796,13 @@ export const appsOptions = queryOptions({
   queryFn: getApps,
 });
 
+export const appFoldersKey = ["app-folders"] as const;
+
+export const appFoldersOptions = queryOptions({
+  queryKey: appFoldersKey,
+  queryFn: getAppFolders,
+});
+
 export const recentChangesOptions = (limit?: number) =>
   queryOptions({
     queryKey: recentChangesKey(limit),
@@ -830,6 +873,16 @@ export const funnelOptions = (id: string, days: number, country?: string) =>
   queryOptions({
     queryKey: appKeys.funnel(id, days, country),
     queryFn: () => getFunnel(id, days, country),
+  });
+
+export const funnelSpikesOptions = (
+  id: string,
+  days: number,
+  country?: string,
+) =>
+  queryOptions({
+    queryKey: appKeys.funnelSpikes(id, days, country),
+    queryFn: () => getFunnelSpikes(id, days, country),
   });
 
 export const keywordsOptions = (id: string, country?: string) =>
@@ -1019,6 +1072,16 @@ export const auditHistoryOptions = (id: string, params: RangeParams = {}) =>
     queryFn: () => getAuditHistory(id, params),
   });
 
+export const rankingsCompareOptions = (
+  id: string,
+  days: RangeParams,
+  country?: string,
+) =>
+  queryOptions({
+    queryKey: appKeys.rankingsCompare(id, days, country),
+    queryFn: () => getRankingsComparison(id, days, country),
+  });
+
 export const rankDistributionHistoryOptions = (
   id: string,
   params: RangeParams,
@@ -1029,10 +1092,32 @@ export const rankDistributionHistoryOptions = (
     queryFn: () => getRankDistributionHistory(id, params, country),
   });
 
+export const peerComparisonOptions = (
+  id: string,
+  params: RangeParams,
+  country: string,
+) =>
+  queryOptions({
+    queryKey: appKeys.peerComparison(id, params, country),
+    queryFn: () => getPeerComparison(id, params, country),
+  });
+
 export const competitorsOptions = (id: string) =>
   queryOptions({
     queryKey: appKeys.competitors(id),
     queryFn: () => getCompetitors(id),
+  });
+
+export const competitorsSinceYesterdayOptions = (id: string) =>
+  queryOptions({
+    queryKey: appKeys.competitorsSinceYesterday(id),
+    queryFn: () => getCompetitorsSinceYesterday(id),
+  });
+
+export const shelfPresenceOptions = (id: string) =>
+  queryOptions({
+    queryKey: appKeys.shelfPresence(id),
+    queryFn: () => getShelfPresence(id),
   });
 
 export const competitorSuggestionsOptions = (id: string) =>
@@ -1049,11 +1134,31 @@ export const discoveryOptions = (id: string, days: number) =>
     queryFn: () => getCompetitorDiscovery(id, days),
   });
 
-export const changesOptions = (id: string, days: number, market?: string) =>
+export const changesOptions = (
+  id: string,
+  days: number,
+  market?: string,
+  filter?: ChangeTimelineFilter,
+) =>
   queryOptions({
-    queryKey: appKeys.changes(id, days, market),
-    queryFn: () => getChanges(id, days, market),
+    queryKey: appKeys.changes(id, days, market, filter),
+    queryFn: () => getChanges(id, days, market, filter),
   });
+
+const FIRST_DAY_LEAD = 1;
+
+export const chartChangesOptions = (
+  id: string,
+  days: number,
+  market: string | undefined,
+  filter: ChangeTimelineFilter,
+) => changesOptions(id, days + FIRST_DAY_LEAD, market, filter);
+
+export const chartSpikesOptions = (
+  id: string,
+  days: number,
+  market: string | undefined,
+) => funnelSpikesOptions(id, days + FIRST_DAY_LEAD, market);
 
 export const annotationsOptions = (id: string) =>
   queryOptions({
@@ -1261,6 +1366,14 @@ export const runStatusOptions = queryOptions({
   refetchInterval: 300_000,
 });
 
+export const dailyRunsOptions = (range: RangeParams) =>
+  queryOptions({
+    queryKey: dailyRunsKey(range),
+    queryFn: () => getDailyRuns(range),
+    staleTime: 5 * 60_000,
+    placeholderData: keepPreviousData,
+  });
+
 export const STORE_HEALTH_POLL_MS = 60_000;
 
 export const storeHealthOptions = queryOptions({
@@ -1410,7 +1523,24 @@ export function removeAppQueries(client: QueryClient, id: string): void {
   client.removeQueries({ queryKey: appKeys.suggestionsRoot(id) });
   void client.invalidateQueries({ queryKey: alertEventKeys.all });
   void client.invalidateQueries({ queryKey: recentChangesRoot });
+  void client.invalidateQueries({ queryKey: appFoldersKey });
   invalidateWorkspaceChecklist(client);
+}
+
+export function invalidateAppFoldersMutation(client: QueryClient): void {
+  void client.invalidateQueries({ queryKey: appFoldersKey });
+}
+
+export function invalidateAppFolderAssignment(
+  client: QueryClient,
+  id?: string,
+): void {
+  void client.invalidateQueries({ queryKey: appFoldersKey });
+  void client.invalidateQueries({ queryKey: portfolioKey });
+  void client.invalidateQueries({ queryKey: appKeys.all });
+  if (id) {
+    void client.invalidateQueries({ queryKey: appKeys.detail(id) });
+  }
 }
 
 export function invalidateAppListing(client: QueryClient, id: string): void {
@@ -1550,6 +1680,7 @@ export function invalidateAnnotationMutation(
   id: string,
 ): void {
   void client.invalidateQueries({ queryKey: appKeys.annotations(id) });
+  void client.invalidateQueries({ queryKey: appKeys.rankingsCompareRoot(id) });
 }
 
 function replaceRow<T extends { id: string }>(

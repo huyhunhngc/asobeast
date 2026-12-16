@@ -18,6 +18,7 @@ import {
   type ApiTokenScope,
   type AuthStatus,
   type AuthUser,
+  type Locale,
 } from '@asobeast/shared';
 import { Prisma, type ApiToken, type User } from '@prisma/client';
 import { revokeApiTokens } from './api-token-revocation';
@@ -34,6 +35,8 @@ import { sessionClaimsOf } from './session-claims';
 import { endSessions, SessionStore } from './session-store';
 import { DEFAULT_WORKSPACE_ID } from '../common/tenancy/default-workspace';
 import type { Env } from '../config/env';
+import { chosenLocale } from '../i18n/interface-locale';
+import { storedClockFormat, storedTimeZone } from './time-preferences';
 import { PrismaService } from '../prisma/prisma.service';
 import { apiToken } from './bearer-token';
 import { isEntitled } from './entitlement';
@@ -73,12 +76,12 @@ export class AuthService {
     return this.config.get('BILLING_ENABLED', { infer: true });
   }
 
-  async register(dto: RegisterDto): Promise<{
-    user: AccountUser;
-    token: string;
-  }> {
+  async register(
+    dto: RegisterDto,
+    locale: Locale | null,
+  ): Promise<{ user: AccountUser; token: string }> {
     await this.signupCapacity.assertRoomForOneMore();
-    return this.beforeSignIn(() => this.createAccount(dto));
+    return this.beforeSignIn(() => this.createAccount(dto, locale));
   }
 
   private get ownWorkspacePerAccount(): boolean {
@@ -88,10 +91,10 @@ export class AuthService {
     );
   }
 
-  private async createAccount(dto: RegisterDto): Promise<{
-    user: AccountUser;
-    token: string;
-  }> {
+  private async createAccount(
+    dto: RegisterDto,
+    locale: Locale | null,
+  ): Promise<{ user: AccountUser; token: string }> {
     const email = normalizeEmail(dto.email);
     const passwordHash = await argon2.hash(dto.password);
     const user = await this.prisma.withTransaction(async (tx) => {
@@ -113,6 +116,7 @@ export class AuthService {
           passwordHash,
           name: dto.name ?? null,
           role: bootstrap || ownWorkspace ? 'owner' : 'member',
+          locale,
           ...termsAcceptance(this.billing),
         },
         include: { workspace: true },
@@ -342,6 +346,9 @@ export class AuthService {
       emailVerified: user.emailVerifiedAt !== null,
       name: user.name,
       role: user.role,
+      locale: chosenLocale(user.locale),
+      timeZone: storedTimeZone(user.timeZone),
+      clockFormat: storedClockFormat(user.clockFormat),
       plan: user.workspace.plan,
       trialEndsAt: user.workspace.trialEndsAt?.toISOString() ?? null,
       planExpiresAt: user.workspace.planExpiresAt?.toISOString() ?? null,

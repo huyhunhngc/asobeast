@@ -17,7 +17,9 @@ import { fitsOwnListing } from '../keywords/keyword-class';
 import { clamp } from '../scoring/formulas';
 import { round1 } from './audit-engine';
 import { PageExtractFacts } from '../store-providers/page-extract-facts';
+import type { EventCalendar } from '../store-connect/app-event-calendar';
 import { RawAppFacts } from '../store-providers/raw-facts';
+import type { KeywordPlacements } from '../metadata/keyword-placements';
 import {
   AnalyzedMedia,
   CreativeInputs,
@@ -92,6 +94,10 @@ export interface FeaturingReads {
   roleRefused: boolean;
   nominationsError: string | null;
   promoError: string | null;
+  events: EventCalendar | null;
+  eventsError: string | null;
+  readAt: Date;
+  eventsReadAt: Date | null;
 }
 
 export interface AuditContext {
@@ -111,12 +117,14 @@ export interface AuditContext {
   extract: AuditExtract | null;
   featuring: FeaturingReads | null;
   keywords: AuditKeyword[];
+  placements: KeywordPlacements;
   visibility: AuditVisibility;
   comparison: KeywordComparison;
   competitors: AuditCompetitor[];
   reviews: AuditReview[];
   reviewScoreMax: number;
   brandTokens: string[];
+  ownNames: string[];
   creative: AuditCreativeState;
   screenshotCaptions: string[] | null;
   aiStatus: AuditAiStatus;

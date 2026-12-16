@@ -26,7 +26,6 @@ import {
   useFocusAfterCommit,
   useFocusClaim,
 } from "@/lib/focus-handoff";
-import { formatDateTime } from "@/lib/format";
 import { inspectionPollInterval } from "@/lib/keyword-inspection-polling";
 import {
   keywordInspectionKeys,
@@ -52,6 +51,8 @@ import {
   InspectionDetailSkeleton,
   InspectionScoresSkeleton,
 } from "./skeletons";
+import { PhraseText } from "@/components/layout/LocalTime";
+import { momentPart, type Phrase } from "@/lib/moment-phrase";
 
 const INSPECTION_HEADING = "inspection-heading";
 
@@ -274,13 +275,15 @@ function CompletedInspection({
 
 function inspectionFooter(inspection: KeywordInspection): ReactNode {
   const place = storefrontName(inspection.store, inspection.country);
-  const when =
+  const when: Phrase =
     inspection.status === "DONE" && inspection.completedAt
-      ? formatDateTime(inspection.completedAt)
-      : `requested ${formatDateTime(inspection.requestedAt)}`;
+      ? [`${place} · `, momentPart(inspection.completedAt)]
+      : [`${place} · requested `, momentPart(inspection.requestedAt)];
   return (
     <>
-      <span>{`${place} · ${when}`}</span>
+      <span>
+        <PhraseText phrase={when} />
+      </span>
       {inspection.status === "DONE" ? (
         <InspectionSource inspection={inspection} />
       ) : null}

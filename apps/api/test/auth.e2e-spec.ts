@@ -11,6 +11,7 @@ import {
   ApiTokenCreated,
   ApiTokenItem,
   AuthUser,
+  LOCALE_HEADER,
   PASSWORD_RULE,
   WorkspaceInviteCreated,
   WorkspaceTeam,
@@ -315,6 +316,313 @@ describe('Auth (enabled, self-hosted)', () => {
       select: { workspaceId: true },
     });
     expect(owner.workspaceId).toBe(DEFAULT_WORKSPACE_ID);
+  });
+
+  it('remembers the locale a person signed up in', async () => {
+    const registered = await request(app.getHttpServer())
+      .post('/auth/register')
+      .set(LOCALE_HEADER, 'en-XA')
+      .send({ email: 'owner@example.com', password: 'supersecret1' })
+      .expect(201);
+    expect((registered.body as AuthUser).locale).toBe('en-XA');
+
+    const cookie = sessionCookie(registered);
+    const created = await request(app.getHttpServer())
+      .post('/auth/tokens')
+      .set('Cookie', cookie)
+      .send({ name: 'ci' })
+      .expect(201);
+    const { token } = created.body as ApiTokenCreated;
+
+    const bySession = await request(app.getHttpServer())
+      .get('/auth/me')
+      .set('Cookie', cookie)
+      .expect(200);
+    const byToken = await request(app.getHttpServer())
+      .get('/auth/me')
+      .set('Authorization', `Bearer ${token}`)
+      .expect(200);
+    expect((bySession.body as AuthUser).locale).toBe('en-XA');
+    expect((byToken.body as AuthUser).locale).toBe('en-XA');
+  });
+
+  describe('time preferences', () => {
+    const patch = (cookie: string, body: object) =>
+      request(app.getHttpServer())
+        .patch('/auth/me/preferences')
+        .set('Cookie', cookie)
+        .send(body);
+
+    const me = async (cookie: string): Promise<AuthUser> =>
+      (
+        await request(app.getHttpServer())
+          .get('/auth/me')
+          .set('Cookie', cookie)
+          .expect(200)
+      ).body as AuthUser;
+
+    const stored = () =>
+      prisma.user.findUniqueOrThrow({
+        where: { email: 'owner@example.com' },
+        select: { timeZone: true, clockFormat: true },
+      });
+
+    it('starts on automatic for a new account', async () => {
+      const cookie = await registerOwner();
+
+      expect(await me(cookie)).toMatchObject({
+        timeZone: null,
+        clockFormat: null,
+      });
+    });
+
+    it('stores, keeps and clears each choice on its own', async () => {
+      const cookie = await registerOwner();
+
+      const both = await patch(cookie, {
+        timeZone: 'Europe/Warsaw',
+        clockFormat: '24h',
+      }).expect(200);
+      expect(both.body as AuthUser).toMatchObject({
+        timeZone: 'Europe/Warsaw',
+        clockFormat: '24h',
+      });
+      expect(await me(cookie)).toMatchObject({
+        timeZone: 'Europe/Warsaw',
+        clockFormat: '24h',
+      });
+
+      await patch(cookie, { clockFormat: '12h' }).expect(200);
+      expect(await me(cookie)).toMatchObject({
+        timeZone: 'Europe/Warsaw',
+        clockFormat: '12h',
+      });
+
+      await patch(cookie, { timeZone: null }).expect(200);
+      expect(await me(cookie)).toMatchObject({
+        timeZone: null,
+        clockFormat: '12h',
+      });
+
+      await patch(cookie, { clockFormat: null }).expect(200);
+      expect(await me(cookie)).toMatchObject({
+        timeZone: null,
+        clockFormat: null,
+      });
+    });
+
+    it.each([
+      ['UTC', 'UTC'],
+      ['utc', 'UTC'],
+      ['Asia/Calcutta', 'Asia/Kolkata'],
+    ])('stores %s as %s', async (sent, timeZone) => {
+      const cookie = await registerOwner();
+
+      await patch(cookie, { timeZone: sent }).expect(200);
+
+      await expect(stored()).resolves.toMatchObject({ timeZone });
+      expect((await me(cookie)).timeZone).toBe(timeZone);
+    });
+
+    it('stores a zone in its own letter case', async () => {
+      const cookie = await registerOwner();
+
+      await patch(cookie, { timeZone: 'europe/warsaw' }).expect(200);
+
+      await expect(stored()).resolves.toMatchObject({
+        timeZone: 'Europe/Warsaw',
+      });
+    });
+
+    it('answers the unchanged account to an empty request', async () => {
+      const cookie = await registerOwner();
+      await patch(cookie, { timeZone: 'UTC' }).expect(200);
+
+      const answer = await patch(cookie, {}).expect(200);
+
+      expect(answer.body as AuthUser).toEqual(await me(cookie));
+    });
+
+    it.each<[string, object]>([
+      ['an unknown zone', { timeZone: 'Mars/Olympus' }],
+      ['an abbreviation', { timeZone: 'EST' }],
+      ['an empty zone', { timeZone: '' }],
+      ['a number', { timeZone: 42 }],
+      ['an overlong zone', { timeZone: `Europe/${'x'.repeat(58)}` }],
+      ['a clock without its unit', { clockFormat: '24' }],
+      ['an engine hour cycle', { clockFormat: 'h23' }],
+      ['the interface language', { locale: 'en' }],
+      ['a key the route does not know', { theme: 'dark' }],
+    ])('refuses %s and stores nothing', async (_case, body) => {
+      const cookie = await registerOwner();
+
+      await patch(cookie, body).expect(400);
+
+      await expect(stored()).resolves.toEqual({
+        timeZone: null,
+        clockFormat: null,
+      });
+    });
+
+    it('lets only a session change them, and a token read them', async () => {
+      const cookie = await registerOwner();
+      const created = await request(app.getHttpServer())
+        .post('/auth/tokens')
+        .set('Cookie', cookie)
+        .send({ name: 'ci' })
+        .expect(201);
+      const bearer = `Bearer ${(created.body as ApiTokenCreated).token}`;
+
+      await request(app.getHttpServer())
+        .patch('/auth/me/preferences')
+        .set('Authorization', bearer)
+        .send({ timeZone: 'UTC' })
+        .expect(403);
+      await request(app.getHttpServer())
+        .patch('/auth/me/preferences')
+        .send({ timeZone: 'UTC' })
+        .expect(401);
+      await expect(stored()).resolves.toMatchObject({ timeZone: null });
+
+      await patch(cookie, {
+        timeZone: 'Europe/Warsaw',
+        clockFormat: '24h',
+      }).expect(200);
+      const byToken = await request(app.getHttpServer())
+        .get('/auth/me')
+        .set('Authorization', bearer)
+        .expect(200);
+      expect(byToken.body as AuthUser).toMatchObject({
+        timeZone: 'Europe/Warsaw',
+        clockFormat: '24h',
+      });
+    });
+
+    it('keeps the session that changed them', async () => {
+      const cookie = await registerOwner();
+
+      const answer = await patch(cookie, { timeZone: 'UTC' }).expect(200);
+
+      expect(answer.headers['set-cookie']).toBeUndefined();
+      expect((await me(cookie)).timeZone).toBe('UTC');
+    });
+
+    it('refuses an eleventh change within a minute and says how long to wait', async () => {
+      const cookie = await registerOwner();
+      const statuses: number[] = [];
+      let refused: request.Response | undefined;
+      for (let i = 0; i < 11; i += 1) {
+        const res = await patch(cookie, {
+          clockFormat: i % 2 === 0 ? '24h' : '12h',
+        });
+        statuses.push(res.status);
+        refused = res;
+      }
+
+      expect(statuses).toEqual([...Array<number>(10).fill(200), 429]);
+      expect(Number(refused?.headers['retry-after'])).toBeGreaterThan(0);
+    });
+
+    it('answers them from login and password change', async () => {
+      const cookie = await registerOwner();
+      await patch(cookie, {
+        timeZone: 'Europe/Warsaw',
+        clockFormat: '24h',
+      }).expect(200);
+      const choice = { timeZone: 'Europe/Warsaw', clockFormat: '24h' };
+
+      const login = await request(app.getHttpServer())
+        .post('/auth/login')
+        .send({ email: 'owner@example.com', password: 'supersecret1' })
+        .expect(200);
+      expect(login.body as AuthUser).toMatchObject(choice);
+
+      const changed = await request(app.getHttpServer())
+        .post('/auth/password')
+        .set('Cookie', sessionCookie(login))
+        .send({ current: 'supersecret1', next: 'supersecret2' })
+        .expect(200);
+      expect(changed.body as AuthUser).toMatchObject(choice);
+    });
+
+    it('reads a stored zone this runtime no longer knows as automatic', async () => {
+      const cookie = await registerOwner();
+      await prisma.user.update({
+        where: { email: 'owner@example.com' },
+        data: { timeZone: 'Mars/Olympus', clockFormat: 'h23' },
+      });
+
+      expect(await me(cookie)).toMatchObject({
+        timeZone: null,
+        clockFormat: null,
+      });
+    });
+  });
+
+  it.each<[string, Record<string, string>]>([
+    ['nobody asks for one', {}],
+    ['only the browser names one', { 'Accept-Language': 'zh-CN,zh;q=0.9' }],
+    ['the one asked for is not released', { [LOCALE_HEADER]: 'zh-CN' }],
+    [
+      'a script with a token asks for one',
+      { [LOCALE_HEADER]: 'en-XA', Authorization: 'Bearer asob_script' },
+    ],
+  ])('stores no locale when %s', async (_case, headers) => {
+    const registered = await request(app.getHttpServer())
+      .post('/auth/register')
+      .set(headers)
+      .send({ email: 'owner@example.com', password: 'supersecret1' })
+      .expect(201);
+
+    expect((registered.body as AuthUser).locale).toBeNull();
+    await expect(
+      prisma.user.findUniqueOrThrow({
+        where: { email: 'owner@example.com' },
+      }),
+    ).resolves.toMatchObject({ locale: null });
+  });
+
+  it('remembers English a person chose, apart from choosing nothing', async () => {
+    const registered = await request(app.getHttpServer())
+      .post('/auth/register')
+      .set(LOCALE_HEADER, 'en')
+      .send({ email: 'owner@example.com', password: 'supersecret1' })
+      .expect(201);
+
+    expect((registered.body as AuthUser).locale).toBe('en');
+    await expect(
+      prisma.user.findUniqueOrThrow({
+        where: { email: 'owner@example.com' },
+      }),
+    ).resolves.toMatchObject({ locale: 'en' });
+  });
+
+  it('remembers the locale an invited member joined in', async () => {
+    const owner = await registerOwner();
+    const invite = await inviteMember(owner, 'joiner@example.com');
+
+    const accepted = await request(app.getHttpServer())
+      .post('/workspace/invites/accept')
+      .set(LOCALE_HEADER, 'en-XA')
+      .send({ token: tokenOf(invite), password: 'anothersecret1' })
+      .expect(201);
+
+    expect((accepted.body as AuthUser).locale).toBe('en-XA');
+  });
+
+  it('answers no choice for a stored locale it no longer speaks', async () => {
+    const cookie = await registerOwner();
+    await prisma.user.update({
+      where: { email: 'owner@example.com' },
+      data: { locale: 'xx' },
+    });
+
+    const me = await request(app.getHttpServer())
+      .get('/auth/me')
+      .set('Cookie', cookie)
+      .expect(200);
+
+    expect((me.body as AuthUser).locale).toBeNull();
   });
 
   it('tells a suspended workspace that it is suspended and why', async () => {

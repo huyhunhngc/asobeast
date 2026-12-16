@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useSuspenseQuery } from "@tanstack/react-query";
 import { useQueryState } from "nuqs";
 import { CHANGE_FIELD_LABELS } from "@asobeast/shared";
-import type { ChangeEventItem } from "@asobeast/shared";
+import type { ChangeEventItem, ChangeOwner } from "@asobeast/shared";
 import { AppIcon } from "@/components/AppIcon";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -24,13 +24,18 @@ import {
   feedDayLabel,
 } from "@/components/layout/feed-row";
 import { FeedCardSkeleton } from "@/components/dashboard/skeletons";
-import { PANEL_ACTION, PANEL_HEADER } from "@/components/layout/panel-classes";
+import {
+  PANEL_ACTION,
+  PANEL_HEADER,
+  TITLE_WITH_NOTE,
+} from "@/components/layout/panel-classes";
+import { UtcDaysNote } from "@/components/layout/UtcDaysNote";
 import { Tabs, TabsList, TabsOption } from "@/components/ui/tabs";
 import { focusIsLost } from "@/lib/focus-handoff";
 import { formatDayMonth } from "@/lib/format";
 import { localizedLabel } from "@/lib/localizations";
 import { portfolioOptions, recentChangesOptions } from "@/lib/queries";
-import { changeOwnerParser, type ChangeOwner } from "@/lib/search-params";
+import { changeOwnerParser } from "@/lib/search-params";
 import { cn } from "@/lib/utils";
 import { collapseVersions, entryEvent, type ChangeEntry } from "./change-runs";
 import { ChangeValue } from "./ChangeValue";
@@ -166,9 +171,12 @@ function RecentChanges({ today }: { today: string }) {
   return (
     <Card className="h-full">
       <CardHeader className={PANEL_HEADER}>
-        <CardTitle asChild>
-          <h2>Listing changes</h2>
-        </CardTitle>
+        <div className={TITLE_WITH_NOTE}>
+          <CardTitle asChild>
+            <h2>Listing changes</h2>
+          </CardTitle>
+          <UtcDaysNote />
+        </div>
         {mixed ? (
           <CardAction className={PANEL_ACTION}>
             <Tabs

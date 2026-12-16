@@ -27,9 +27,15 @@ import {
   applyRateHeaders,
   headersForRefusal,
 } from '../auth/rate-limit/rate-headers';
+import type { AuthenticatedRequest } from '../auth/auth.types';
 import { QuotaExceededError } from '../auth/quota.errors';
+import { varyByLocale } from '../i18n/request-locale';
 import { RedisUnavailableError } from '../redis/redis.errors';
 import { DatabaseUnavailableError } from '../health/health.errors';
+import {
+  DatabaseBusyError,
+  StatementTimeoutError,
+} from '../prisma/prisma.errors';
 import { BillingConflictError } from '../billing/billing.errors';
 import { UnknownPriceError } from '../billing/price-catalog';
 import { ErrorTracking } from '../observability/error-tracking.service';
@@ -96,8 +102,9 @@ export class AllExceptionsFilter implements ExceptionFilter {
 
   catch(exception: unknown, host: ArgumentsHost): void {
     const http = host.switchToHttp();
-    const request = http.getRequest<Request>();
+    const request = http.getRequest<Request & AuthenticatedRequest>();
     const response = http.getResponse<Response>();
+    varyByLocale(request, response);
     const resolved = this.resolve(exception);
     if (isReportable(exception, resolved.statusCode)) {
       this.tracking.capture(exception);
@@ -229,6 +236,18 @@ export class AllExceptionsFilter implements ExceptionFilter {
         message: exception.message,
         retryAfterSeconds: exception.retryAfterSeconds,
         health: exception.health,
+      };
+    }
+    if (
+      exception instanceof StatementTimeoutError ||
+      exception instanceof DatabaseBusyError
+    ) {
+      this.logger.warn(exception.message);
+      return {
+        statusCode: HttpStatus.SERVICE_UNAVAILABLE,
+        error: 'Service Unavailable',
+        message: exception.message,
+        retryAfterSeconds: exception.retryAfterSeconds,
       };
     }
     if (exception instanceof AiAllowanceExceededError) {

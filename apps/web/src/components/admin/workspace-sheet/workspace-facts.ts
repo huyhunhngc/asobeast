@@ -4,7 +4,11 @@ import {
 } from "@asobeast/shared";
 import { heldPlanLabel, stageLabel } from "@/lib/admin-stages";
 import type { LabelledValue } from "@/lib/admin-support";
-import { formatDate, formatDateTime } from "@/lib/format";
+import {
+  formatUtcDateTime,
+  formatUtcMomentDate,
+  TWELVE_HOUR,
+} from "@/lib/format";
 
 export function standingOf(workspace: SupportWorkspaceSummary): string {
   const stage = stageLabel(workspace.stage, workspace.plan);
@@ -29,7 +33,7 @@ function deletionAskedBy(
   workspace: SupportWorkspaceSummary,
 ): string {
   return workspace.deletionRequestedAt
-    ? `${by} on ${formatDate(workspace.deletionRequestedAt)}`
+    ? `${by} on ${formatUtcMomentDate(workspace.deletionRequestedAt)}`
     : by;
 }
 
@@ -43,18 +47,18 @@ export function workspaceFacts(
   return [
     { label: "Stage", value: standingOf(workspace) },
     ...fact("Plan stored", storedPlan !== plan ? storedPlan : null),
-    { label: "Created", value: formatDate(workspace.createdAt) },
+    { label: "Created", value: formatUtcMomentDate(workspace.createdAt) },
     ...fact(
       "Trial started",
-      workspace.trialStartedAt && formatDate(workspace.trialStartedAt),
+      workspace.trialStartedAt && formatUtcMomentDate(workspace.trialStartedAt),
     ),
     ...fact(
       "Trial end",
-      workspace.trialEndsAt && formatDate(workspace.trialEndsAt),
+      workspace.trialEndsAt && formatUtcMomentDate(workspace.trialEndsAt),
     ),
     ...fact(
       "First paid",
-      workspace.firstPaidAt && formatDate(workspace.firstPaidAt),
+      workspace.firstPaidAt && formatUtcMomentDate(workspace.firstPaidAt),
     ),
     ...fact(
       "Subscription",
@@ -62,15 +66,16 @@ export function workspaceFacts(
     ),
     ...fact(
       workspace.cancelAtPeriodEnd ? "Cancels on" : "Period ends",
-      planExpiresAt && formatDate(planExpiresAt),
+      planExpiresAt && formatUtcMomentDate(planExpiresAt),
     ),
     ...fact(
       "Suspended since",
-      workspace.suspendedAt && formatDateTime(workspace.suspendedAt),
+      workspace.suspendedAt &&
+        formatUtcDateTime(workspace.suspendedAt, TWELVE_HOUR),
     ),
     ...fact(
       "Deletes on",
-      workspace.deletionDueAt && formatDate(workspace.deletionDueAt),
+      workspace.deletionDueAt && formatUtcMomentDate(workspace.deletionDueAt),
     ),
     ...fact(
       "Deletion asked by",

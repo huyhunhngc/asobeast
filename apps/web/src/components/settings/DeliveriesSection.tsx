@@ -6,8 +6,8 @@ import { CheckCircle2, ChevronRight, Loader2, XCircle } from "lucide-react";
 import type { AlertDeliveryItem } from "@asobeast/shared";
 import { Button } from "@/components/ui/button";
 import { Separated } from "@/components/ui/separated";
+import { LocalTime } from "@/components/layout/LocalTime";
 import { getDeliveries } from "@/lib/api";
-import { formatDateTime } from "@/lib/format";
 import { deliveryKeys } from "@/lib/queries";
 import { cn } from "@/lib/utils";
 import { EVENT_LABELS } from "./alert-event-copy";
@@ -44,12 +44,10 @@ function DeliveryRow({ delivery }: { delivery: AlertDeliveryItem }) {
           ]}
         />
       </span>
-      <time
-        dateTime={delivery.createdAt}
+      <LocalTime
+        value={delivery.createdAt}
         className="col-span-full text-caption text-faint-foreground sm:col-span-1"
-      >
-        {formatDateTime(delivery.createdAt)}
-      </time>
+      />
     </li>
   );
 }

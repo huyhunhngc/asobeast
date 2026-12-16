@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
-import type { AppAnnotationItem, ChangeField } from "@asobeast/shared";
+import type { AppAnnotationItem } from "@asobeast/shared";
 import {
   Area,
   CartesianGrid,
@@ -18,6 +18,21 @@ import {
   ChartTooltip,
 } from "@/components/ui/chart";
 import { ChartKey, type ChartKeyItem } from "@/components/charts/ChartKey";
+import { ownMarks, type ChartMark } from "@/components/charts/change-marks";
+import {
+  markKeyItems,
+  markLayer,
+  markMargin,
+} from "@/components/charts/mark-layer";
+import { MarkNotes } from "@/components/charts/MarkNotes";
+import { NoDailyRunNote } from "@/components/charts/daily-runs";
+import { NOT_CHECKED } from "@/components/charts/pivot";
+import {
+  useMissedDays,
+  usePartialDays,
+} from "@/components/charts/use-missed-days";
+import { CompetitorReleasesError } from "@/components/charts/CompetitorReleases";
+import { useCompetitorReleases } from "@/components/charts/use-competitor-releases";
 import { SeriesFade, useFadeId } from "@/components/charts/SeriesFade";
 import { SeriesTooltip } from "@/components/charts/SeriesTooltip";
 import { AnnotationTooltipNotes } from "@/components/annotations/AnnotationTooltipNotes";
@@ -33,9 +48,8 @@ import {
 } from "@/components/charts/ChartStates";
 import { useKeywordScope } from "@/components/app-detail/use-market";
 import {
-  CHANGE_MARKER_PROPS,
+  ANNOTATION_LINE_PROPS,
   CHART_HEIGHT,
-  CHART_MARGIN,
   GRID_PROPS,
   LINE_PROPS,
   PREVIOUS_LINE_PROPS,
@@ -43,10 +57,6 @@ import {
   TIME_AXIS_PROPS,
   VALUE_AXIS_PROPS,
 } from "@/components/charts/theme";
-import {
-  changedFieldsLabel,
-  listingChangeDays,
-} from "@/components/keywords/position-history";
 import {
   failedRead,
   InlineQueryError,
@@ -56,7 +66,7 @@ import { formatDayMonth, formatNumber } from "@/lib/format";
 import {
   annotationsOptions,
   appDetailOptions,
-  changesOptions,
+  chartChangesOptions,
   visibilityOptions,
 } from "@/lib/queries";
 import {
@@ -68,6 +78,7 @@ import {
 import { dayBefore } from "@/lib/utc-day";
 import {
   previousRange,
+  withMissedDays,
   withPrevious,
   type VisibilityRow,
 } from "./visibility-rows";
@@ -81,35 +92,42 @@ function VisibilityTooltip({
   label,
   rows,
   days,
-  changes,
+  marks,
   annotations,
+  missed,
+  partial,
 }: {
   active?: boolean;
   label?: string | number;
   rows: VisibilityRow[];
   days: number;
-  changes: ReadonlyMap<string, ChangeField[]>;
+  marks: readonly ChartMark[];
   annotations: AppAnnotationItem[];
+  missed: ReadonlySet<string>;
+  partial: ReadonlySet<string>;
 }) {
   if (!active || label === undefined) return null;
 
   const day = String(label);
   const row = rows.find((candidate) => candidate.date === day);
   if (!row) return null;
-  const changed = changes.get(day);
 
   return (
     <SeriesTooltip
       title={formatDayMonth(day)}
       items={[
-        {
-          key: "visibility",
-          index: 0,
-          color: "var(--color-visibility)",
-          label: "Visibility",
-          value: formatNumber(row.visibility),
-          sortBy: 0,
-        },
+        ...(row.visibility === null
+          ? []
+          : [
+              {
+                key: "visibility",
+                index: 0,
+                color: "var(--color-visibility)",
+                label: "Visibility",
+                value: formatNumber(row.visibility),
+                sortBy: 0,
+              },
+            ]),
         ...(row.previous === null
           ? []
           : [
@@ -125,14 +143,14 @@ function VisibilityTooltip({
       ]}
       footer={
         <>
-          {changed ? (
-            <p className="text-muted-foreground">
-              {`${changedFieldsLabel(changed)} changed`}
-            </p>
+          {row.visibility === null ? (
+            <span className="text-muted-foreground">{NOT_CHECKED}</span>
           ) : null}
+          <MarkNotes marks={marks} date={day} />
           <AnnotationTooltipNotes
             annotations={annotationsOn(annotations, day)}
           />
+          <NoDailyRunNote day={day} missed={missed} partial={partial} />
         </>
       }
     />
@@ -142,7 +160,7 @@ function VisibilityTooltip({
 function chartKey(
   days: number,
   compared: boolean,
-  changed: boolean,
+  marks: readonly ChartMark[],
 ): ChartKeyItem[] {
   return [
     ...(compared
@@ -159,15 +177,7 @@ function chartKey(
           } as const,
         ]
       : []),
-    ...(changed
-      ? [
-          {
-            label: "Listing change",
-            color: CHANGE_MARKER_PROPS.stroke,
-            mark: "dash",
-          } as const,
-        ]
-      : []),
+    ...markKeyItems(marks),
   ];
 }
 
@@ -187,21 +197,37 @@ export function VisibilityAreaChart({
   const earlierRead = useQuery(
     visibilityOptions(id, previousRange(bounds, days), country),
   );
-  const changesRead = useQuery(changesOptions(id, days, country));
+  const changesRead = useQuery(
+    chartChangesOptions(id, days, country, { owner: "yours" }),
+  );
   const { data: annotations } = useQuery(annotationsOptions(id));
+  const missed = useMissedDays(bounds);
+  const partial = usePartialDays(bounds);
 
-  const rows = withPrevious(data.points, earlierRead.data?.points ?? [], days);
+  const checked = withPrevious(
+    data.points,
+    earlierRead.data?.points ?? [],
+    days,
+  );
+  const rows = withMissedDays(
+    checked,
+    new Set([...missed, ...partial]),
+    bounds.to,
+  );
   const plotted = new Set(rows.map((row) => row.date));
   const inScope = annotationsInScope(annotations?.annotations ?? [], country);
-  const marked = annotationLines(inScope, [...plotted], todayUtc());
-  const changes = listingChangeDays(changesRead.data?.events ?? [], {
-    country: country ?? app.country,
-    homeCountry: app.country,
-  });
-  const changeDays = [...changes.keys()].filter((day) => plotted.has(day));
+  const annotated = annotationLines(inScope, [...plotted], todayUtc());
+  const releases = useCompetitorReleases(id, days, country);
+  const ownPlotted = ownMarks(changesRead.data?.events ?? [], app.store).filter(
+    (mark) => plotted.has(mark.date),
+  );
+  const marks = [
+    ...ownPlotted,
+    ...releases.marks.filter((mark) => plotted.has(mark.date)),
+  ];
   const compared = rows.some((row) => row.previous !== null);
 
-  const state = trendState(rows.length);
+  const state = trendState(checked.length);
   if (state === "empty") {
     return (
       <ChartNotice
@@ -212,7 +238,7 @@ export function VisibilityAreaChart({
     );
   }
   if (state === "insufficient") {
-    const latest = rows[rows.length - 1];
+    const latest = checked[checked.length - 1];
     return (
       <ChartStat
         height={CHART_HEIGHT.tall}
@@ -231,29 +257,33 @@ export function VisibilityAreaChart({
         role="region"
         aria-label="Search visibility over time"
       >
-        <ComposedChart accessibilityLayer data={rows} margin={CHART_MARGIN}>
+        <ComposedChart
+          accessibilityLayer
+          data={rows}
+          margin={markMargin(marks)}
+        >
           <SeriesFade id={fadeId} color="var(--color-visibility)" />
           <CartesianGrid {...GRID_PROPS} />
           <XAxis {...TIME_AXIS_PROPS} />
           <YAxis {...VALUE_AXIS_PROPS} />
-          {changeDays.map((day) => (
-            <ReferenceLine key={day} x={day} {...CHANGE_MARKER_PROPS} />
-          ))}
-          {marked.map((annotation) => (
+          {markLayer(marks, { line: true })}
+          {annotated.map((annotation) => (
             <ReferenceLine
               key={annotation.id}
               x={annotation.date}
-              stroke="var(--info)"
-              strokeDasharray="6 3"
+              {...ANNOTATION_LINE_PROPS}
             />
           ))}
           <ChartTooltip
+            filterNull={false}
             content={
               <VisibilityTooltip
                 rows={rows}
                 days={days}
-                changes={changes}
+                marks={marks}
                 annotations={inScope}
+                missed={missed}
+                partial={partial}
               />
             }
           />
@@ -265,15 +295,13 @@ export function VisibilityAreaChart({
             dataKey="visibility"
             stroke="var(--color-visibility)"
             fill={`url(#${fadeId})`}
+            connectNulls
           />
         </ComposedChart>
       </ChartContainer>
       <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 text-label text-muted-foreground empty:hidden">
-        <ChartKey
-          label="Chart lines"
-          items={chartKey(days, compared, changeDays.length > 0)}
-        />
-        {changeDays.length > 0 ? (
+        <ChartKey label="Chart lines" items={chartKey(days, compared, marks)} />
+        {ownPlotted.length > 0 ? (
           <Link
             href={`/apps/${id}/changes${country ? `?market=${country}` : ""}`}
             className={FOOTER_LINK}
@@ -294,6 +322,7 @@ export function VisibilityAreaChart({
           read={changesRead}
         />
       ) : null}
+      <CompetitorReleasesError releases={releases} />
     </div>
   );
 }

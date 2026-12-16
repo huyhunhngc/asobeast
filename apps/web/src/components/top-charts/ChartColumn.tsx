@@ -44,6 +44,7 @@ import {
 import { MovementBar } from "./MovementBar";
 import { compareLabel } from "./movement";
 import { OWN_ROW_BAR, ROW_REVEAL_GROUP, RowActions } from "./RowActions";
+import { PhraseText } from "@/components/layout/LocalTime";
 
 const ROW =
   "grid h-10 grid-cols-[1.5rem_1rem_minmax(0,1fr)_auto_auto] items-center gap-2 rounded-md px-2 text-dense transition-colors duration-150 ease-out hover:bg-muted sm:h-9";
@@ -139,7 +140,11 @@ export function ChartColumn({
         )}
       </CardContent>
       <CardFooter className="flex-wrap justify-between gap-x-4 gap-y-2">
-        {page.capture ? <span>{capturedLine(page.capture)}</span> : null}
+        {page.capture ? (
+          <span>
+            <PhraseText phrase={capturedLine(page.capture)} />
+          </span>
+        ) : null}
         <div
           ref={actions}
           className="ml-auto flex flex-wrap items-center gap-x-4 gap-y-2"

@@ -2,8 +2,191 @@ import type { Release } from "./release-notes";
 
 export const LATER_RELEASES: readonly Release[] = [
   {
+    version: "2.2.0",
+    date: "2026-12-12",
+    title: "Tell me why",
+    summary: "Subtext points at what moved your numbers.",
+    changes: [
+      {
+        kind: "new",
+        title: "A Snoozed tab in the Action Center",
+        text: "The Action Center has a Snoozed tab beside To do, so you can review the actions you put off and reopen them early.",
+      },
+      {
+        kind: "new",
+        title: "Compare your rankings between two days",
+        text: "Pick two days on the rankings page and see your keywords side by side: the rank bands of each day, how many keywords rank and sit in the top 10, your visibility and average position, and which keywords entered or left the top 10 or started or stopped ranking. The changes you made to your listing and your notes between the two days sit beside them. One button compares the day before your last listing update with today, and the comparison exports as CSV.",
+      },
+      {
+        kind: "new",
+        title: "Your top 10 share against your peers",
+        text: "Under the Top 10 figure on the overview, Against peers draws the share of your keywords where you hold a top 10 place next to the same share for the apps that most often sit beside you in those results. When your line falls and theirs holds, the fall looks like your own; when most of your peers fall at least half as far as you, the search results of the market moved. A sentence under the chart says which, and you can see the peers it compares with.",
+      },
+      {
+        kind: "new",
+        title: "Organize apps into folders",
+        text: "You can now create custom folders to group and categorize your apps on the dashboard. Assign apps to a folder from the app actions menu, filter your dashboard by folder or uncategorized apps, and manage your folders from the toolbar.",
+      },
+      {
+        kind: "new",
+        title: "On which competitors' pages the store recommends you",
+        text: "On the competitors page of an App Store app, a new card says on how many of your competitors' pages the store recommends yours in its You Might Also Like list, with the place your app holds on each of those pages and the day it was first seen there. Only the pages of the App Store competitors you track are read, once a day, so the card never claims to cover the whole store, and a place is a guide rather than a ranking. The list starts filling from the day you update.",
+      },
+      {
+        kind: "new",
+        title: "Releases on the charts",
+        text: "The rankings and visibility charts mark the day AsoBeast first saw a new version of your app, and can show your competitors' releases too.",
+      },
+      {
+        kind: "new",
+        title: "What your competitors did since yesterday",
+        text: "The overview of an app lists what its competitors did since yesterday: a version they shipped, a day they gained far more ratings than usual, a keyword where they entered or left the top 10 and a keyword where they passed you. Each line links to the details, and the card stays away on a quiet day.",
+      },
+      {
+        kind: "new",
+        title: "Spikes in your store funnel",
+        text: "The store funnel and the rankings chart mark the days when far more people than usual found your app or chose to get it.",
+      },
+      {
+        kind: "improved",
+        title: "What came before a rating drop",
+        text: "When your rating falls, the alert and the action now name the release that came just before it, unless the rating was already falling. On the App Store they also list up to five other countries where you track keywords and your rating fell over the same days.",
+      },
+      {
+        kind: "new",
+        title: "Alerts when your store numbers jump",
+        text: "With a connected store console, AsoBeast can tell you when far more people than usual find or install your app, and in which countries.",
+      },
+      {
+        kind: "new",
+        title: "Short descriptions for more Google Play results",
+        text: "The search results of a Google Play keyword now also show the short description of apps you do not follow, as the store gave it when a keyword score last read their page, with that day beside it. The summary counts them too, and the keyword inspector shows the same line for the top 10 apps.",
+      },
+      {
+        kind: "new",
+        title: "Days without a daily run say so",
+        text: "On the rankings page, in the keyword charts, in a keyword's position history, on an app's visibility chart and on the portfolio charts, the tooltip of a day on which your server did not run its daily checks now says No daily run that day. A day the checks ran and a keyword still has no position only says Not checked, so you can tell time the server was off from a check that failed. Days from before this update are not marked.",
+      },
+      {
+        kind: "improved",
+        title: "Rank alerts after a quiet day name the earlier check",
+        text: "After a day without checks, a rank alert now says which earlier day it compares with, so a drop over two days does not read like a drop overnight.",
+      },
+      {
+        kind: "improved",
+        title: "No second search after a late run",
+        text: "When a late daily run finishes its checks after midnight, the next run no longer searches those keywords again that day, which leaves more room for everything else.",
+      },
+      {
+        kind: "improved",
+        title: "Separate marks for price changes and releases",
+        text: "Price changes now appear separately from new versions on the activity timeline.",
+      },
+      {
+        kind: "improved",
+        title: "The audit says when your in-app events go stale",
+        text: "When App Store Connect is connected, the featuring readiness panel has an Event freshness row. It passes while an approved in-app event is running or the next one starts within 30 days, and otherwise says how long ago your last event ended or that one is still in review. Drafts and rejected events are named too, and a key that cannot read your events gets a clear note instead of a guess.",
+      },
+      {
+        kind: "improved",
+        title: "Keyword advice you can follow",
+        text: "A keyword action now names the field and the words to add, and only fields where the keyword fits without a store policy or repeat problem. A keyword waits instead of getting advice while its rankings settle.",
+      },
+      {
+        kind: "improved",
+        title: "Coverage says when a subtitle was not read",
+        text: "When AsoBeast could not read your App Store subtitle, the draft on the metadata page now lists the keywords it might hold as Subtitle not read instead of calling them not covered, a target keyword it might hold says the same, and the keyword coverage table marks the subtitle as not read instead of missing.",
+      },
+      {
+        kind: "new",
+        title: "Preview before you publish",
+        text: "The metadata workbench now shows which listing actions a draft resolves or opens: keywords to add, keywords to move into a stronger field and text that breaks a store rule. An open or snoozed keyword action with room in a field can open the workbench with its words drafted, except in a keyword field App Store Connect manages.",
+      },
+      {
+        kind: "fixed",
+        title: "A restart no longer skips the day's rank checks",
+        text: "When your server was off or restarting at the time the daily checks are due, AsoBeast now runs them as soon as it is back the same day, and never twice in one day. Schedules lost with the job queue's data come back by themselves within minutes. A day the server was off from start to end still has no checks, because a past search result cannot be read again.",
+      },
+      {
+        kind: "fixed",
+        title: "English (U.K.) subtitles in Australia and New Zealand",
+        text: "The App Store shows its English (Australia) page in Australia and New Zealand when asked for English (U.K.), so the U.K. listing there held the Australian subtitle. It now takes the subtitle of your U.K. listing, read since the day before, and where there is none the subtitle stays unknown, so a keyword it could hold is not called uncovered. The Traditional Chinese listing in the United States now reads its own subtitle too.",
+      },
+      {
+        kind: "fixed",
+        title: "Steadier Action Center advice",
+        text: "Tracking new keywords no longer reads as a visibility drop, a keyword that ranked in its last few checks is never suggested for removal, and alerts name the country the action is about. When the store stops listing your app or a country, or a store outage leaves too few days to judge, actions wait as they are instead of closing and coming back. The draft preview on the metadata page now counts actions that are open but waiting.",
+      },
+      {
+        kind: "fixed",
+        title: "Keyword advice that fits your listing",
+        text: "Action Center advice no longer asks you to add words the App Store already matches for you, such as app, free, to or a plural of a word you have. Raising a keyword from the keyword field into the subtitle now says which words to take out of the keyword field, and the keyword stays on your list when you do. Words like sale or new in a Google Play title are a warning instead of an error unless they sit beside a number or a price word, and no advice counts free room in a keyword field AsoBeast has not seen yet.",
+      },
+      {
+        kind: "fixed",
+        title: "Actions that close and return for real",
+        text: "An Action Center action now closes only after its rule has stayed quiet on two separate days, and an action that closed on its own or was confirmed fixed comes back only after its rule fires on two days in a row, so one failed check no longer closes an action and reopens it with an alert the next day. Actions about a keyword you paused, a country AsoBeast could not read or an app the store no longer lists wait as they are instead of closing as if they were fixed. A snooze that has run out ends in the next action run whatever its rule does, a dismissed action is kept while its rule keeps firing, and two pages whose names differ only in capitals no longer stop a workspace's actions from updating.",
+      },
+      {
+        kind: "fixed",
+        title: "Advice that keeps the words your keywords need",
+        text: "Action Center advice now leaves out only articles and short joining words such as a, the, of, to and with, so every word of do not disturb or off road is advised instead of being dropped. A keyword that already ranks in the top three is no longer advised, and a keyword whose words already sit across the title and subtitle of one localization gets no push. In languages written without spaces, a word your title already holds is no longer advised again. A Google Play title that is your app's own name, such as Free Fire, is no longer marked as a policy error. For up to two weeks after AsoBeast last advised moving a keyword's words out of the keyword field, the advice to add them back waits for that change to go live.",
+      },
+      {
+        kind: "fixed",
+        title: "Action Center rules that judge on what they know",
+        text: "A drop in a market after you changed that market's own listing now opens the action that ties the drop to your change, instead of calling it unexplained. A market no longer looks behind because one check was missed, and a competitor overtake is judged from the last positions that were really checked. When a rule has too little data to judge, such as a keyword to retire that has fewer than 30 checks and has not ranked lately, or an app with too few reviews, its action waits as it is instead of closing and coming back. The result of a finished action no longer reads a missed check as a fall. When the store listed fewer results than usual for a keyword to retire, its action now says how far the checks could look, and a keyword with no score yet is no longer called low volume.",
+      },
+      {
+        kind: "fixed",
+        title: "Competitor names stay out of keyword advice",
+        text: "Action Center advice no longer asks you to put another app's name into your listing when the search results show whose name it is: a keyword that one of the first three apps in its results is named after now reads as a competitor brand, unless several unrelated apps share the word. A name written joined or apart, such as e-Devlet and edevlet, now counts as your own name, and a word you track with and without accents, such as Türkiye and Turkiye, raises one action instead of two.",
+      },
+      {
+        kind: "fixed",
+        title: "A sturdier Action Center run",
+        text: "Each app is now saved on its own, so one app that cannot be saved no longer holds back the others, and the alert for a new action goes out before the run records its time, so a failure there cannot swallow it. Actions about listing text wait while the store no longer lists the app, as the other actions already did, and actions that compare rankings between days wait while the store changes how it searches, instead of reading that shift as your doing. An explanation is dropped when its action starts or stops waiting, and text written by other developers can no longer steer it.",
+      },
+      {
+        kind: "fixed",
+        title: "Listing advice that fits when markets share a listing",
+        text: "When several App Store markets read the same listing, the Action Center now plans their keyword advice together, so two actions no longer ask for the same free characters. On Google Play it offers the long description when the short one is already spoken for.",
+      },
+      {
+        kind: "fixed",
+        title: "Actions close only when they should",
+        text: "An action no longer resolves on a single check after it was paused, snoozed or reopened, and an action about a market you stopped tracking now clears on its own instead of staying open.",
+      },
+      {
+        kind: "fixed",
+        title: "Fewer competitor names in listing advice",
+        text: "The Action Center recognizes more competitor brands on its own, such as a publisher that fills the top of a search or a brand typed in another alphabet, and no longer advises adding them to your listing. Spellings of one keyword that differ only by accents are judged together.",
+      },
+      {
+        kind: "fixed",
+        title: "Drops that last stay on your list",
+        text: "A rank, conversion or rating drop that does not recover now stays in the Action Center for up to four weeks for rankings and six for conversion and ratings, instead of resolving after about two weeks. A drop is blamed on a change of yours only when it began right after that change.",
+      },
+      {
+        kind: "fixed",
+        title: "Review and conversion actions you can trust on thin data",
+        text: "Actions about ratings, review themes, custom product pages and conversion now wait when there is too little data to judge, report one complaint once, and compare like with like.",
+      },
+      {
+        kind: "improved",
+        title: "Times in your own time zone",
+        text: "Times across the app, such as when the next run starts, when a store last synced and when an alert happened, now read in your own time zone with the difference from UTC beside them, and dates follow your time zone too: when your trial ends or your plan renews, when a token expires, when a review was written and when an app was last updated. Hover any time to see it in UTC. The alerts page groups alerts by your own day. Chart days, check days and change days stay in UTC, as the daily run counts them, and say so where they sit beside a local time.",
+      },
+      {
+        kind: "new",
+        title: "Choose your time zone and clock",
+        text: "Settings has a new Time zone and clock section. Keep the time zone of your browser, read every time in UTC so your whole team sees the same clock, or pick any time zone you think in. Choose a 12 or 24 hour clock too: if your browser uses a 24 hour clock, times now read that way on their own. Your choice is saved with your account and follows you to every browser. Days, emails and exports stay in UTC.",
+      },
+    ],
+  },
+  {
     version: "2.1.0",
-    date: "2026-11-24",
+    date: "2026-12-02",
     title: "Help me write it",
     summary:
       "The metadata page helps you write the next version of your listing before it ships.",
@@ -46,12 +229,12 @@ export const LATER_RELEASES: readonly Release[] = [
       {
         kind: "new",
         title: "Where ranking apps put the keyword",
-        text: "The search results of a keyword now say where each app puts it: in the title, the subtitle, both, split between them, or neither. On the App Store, subtitles come from the listings AsoBeast captures for your apps and competitors, so any other app is judged on its title alone, and a competitor in the top 10 without the keyword in either is marked as an outlier. On Google Play the search results carry each app's short description, so every app shows it under its title and is judged on the title and the short description, with the same outlier mark; days checked before this update have no short descriptions yet. The summary counts how many of the top 10 hold it in the title, and in the subtitles or short descriptions AsoBeast knows.",
+        text: "The search results of a keyword now say where each app puts it: in the title, the subtitle, both, split between them, or neither. On the App Store, subtitles come from the listings AsoBeast captures for your apps and competitors, so any other app is judged on its title alone, and a competitor in the top 10 without the keyword in either is marked as an outlier. On Google Play the same works with the short description, which AsoBeast knows for your apps and competitors from their captured listings. The summary counts how many of the top 10 hold it in the title, and in the subtitles or short descriptions AsoBeast knows.",
       },
       {
         kind: "new",
         title: "See which words your description repeats",
-        text: "The description on the metadata page now counts its words and lists the words and phrases it repeats most, with the keywords you track marked and a button that shows each one in the text. On the App Store a short note explains why the description does not help you rank, and on Google Play the card says how many of your tracked keywords it holds. The same list appears under the description of a draft. Common words such as and, with and for are left out in English and in 22 other languages, including Russian, Ukrainian, Korean, Arabic and Japanese. Keyword ideas and review phrases skip them in those languages too.",
+        text: "The description on the metadata page now counts its words and lists the words and phrases it repeats most, with the keywords you track marked and a button that shows each one in the text. On the App Store a short note explains why the description does not help you rank, and on Google Play the card says how many of your tracked keywords it holds. The same list appears under the description of a draft. Common words such as and, with and for are left out in English and in 24 other languages, including Russian, Ukrainian, Korean, Arabic and Japanese, and Malay uses the Indonesian list. Keyword ideas and review phrases skip them in those languages too.",
       },
       {
         kind: "new",
@@ -167,6 +350,26 @@ export const LATER_RELEASES: readonly Release[] = [
         kind: "new",
         title: "Ideas from a keyword row",
         text: "The menu of a tracked keyword has an Ideas item that opens suggestions for that keyword in its market. Find ideas runs a deep search on it, you tick results to track several at once, and Select top 5 ticks the first five you do not track yet.",
+      },
+      {
+        kind: "fixed",
+        title: "Could not be reached means what it says",
+        text: "When Google Play could not be reached for an app or a search whose name holds a word such as consent, the import or check said the store turned the request away. It now says Google Play could not be reached, and the server waits about half a minute before it tries that way again, not half an hour, and longer only while the failures go on.",
+      },
+      {
+        kind: "fixed",
+        title: "Search results and the back button",
+        text: "Back now closes the search results of a keyword and keeps you on the keywords page. When the newest search of a keyword found no apps, its search results say so above the last day that had results, and a Google Play search that lists no apps now reads No apps instead of a position past 200.",
+      },
+      {
+        kind: "fixed",
+        title: "Steadier actions, reviews and messages",
+        text: "An app no longer shows more pushes into the top 10, keywords to prune or review themes than their limit, because an open or snoozed action keeps its place until it closes. New reviews in the languages already read arrive even while a newly added review language cannot be read yet. Error messages in the import and add dialogs are read out by screen readers, Try again keeps keyboard focus on the page, and the delayed run notice no longer pushes the page down after it loads.",
+      },
+      {
+        kind: "fixed",
+        title: "Visibility holds still during a run",
+        text: "While the daily run was still checking an app's keywords, visibility could jump well above both yesterday's figure and the one the run ended on, most of all on the first run after an import. A keyword the run had not reached yet counted with its popularity of the day before, or as barely searched when it had no popularity then. Every keyword now counts with its latest popularity, so the run reaching a keyword changes only its position, not how much it counts.",
       },
     ],
   },

@@ -1,3 +1,4 @@
+import type { DraftActionPreview } from './actions';
 import type { AiStatus } from './ai';
 import type { KeywordClass } from './keywords';
 import type { TargetSlotRole } from './listing-targets';
@@ -23,6 +24,7 @@ export interface CoverageFieldStatus {
   field: MetadataField;
   covered: boolean;
   localization?: string;
+  unread?: boolean;
 }
 
 export interface KeywordCoverageRow {
@@ -84,6 +86,7 @@ export interface CoverageVerdict {
   fields: CoverageFieldStatus[];
   covered: boolean;
   wordsSplit: boolean;
+  unknown?: boolean;
 }
 
 export interface CoveragePreviewKeyword {
@@ -126,6 +129,7 @@ export interface CoveragePreviewResult {
   wastedWords: DraftWastedWord[];
   counts: Record<CoveragePreviewChange, number>;
   targets?: CoveragePreviewTarget[];
+  actions?: DraftActionPreview;
 }
 
 export interface MetadataDraft {

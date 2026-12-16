@@ -5,6 +5,7 @@ import { Test, TestingModule } from '@nestjs/testing';
 import { PrismaClient, Store } from '@prisma/client';
 import type {
   AlertBatchPayload,
+  AlertEventList,
   EmailAlertItem,
   RatingDroppedPayload,
   WebhookItem,
@@ -30,6 +31,22 @@ import { testDb } from './helpers/test-db';
 import { obliterateQueues, pauseQueues } from './obliterate-queues';
 
 const DAY_MS = 86_400_000;
+
+interface SeededSnapshot {
+  version: string;
+  ratingAvg: number;
+}
+
+const UNCHANGED_SNAPSHOT: SeededSnapshot = { version: '1.0.0', ratingAvg: 4.6 };
+
+interface SeedOptions {
+  name?: string;
+  isCompetitor?: boolean;
+  ratingCount?: number;
+  oldestDays?: number;
+  newestDays?: number;
+  snapshotAt?: (daysAgo: number) => SeededSnapshot;
+}
 
 class RatingRegistry {
   rating = { ratingAvg: 4.38, ratingCount: 830, version: '1.1.0' };
@@ -108,7 +125,8 @@ describe('rating drop alert (e2e)', () => {
     ratingCount = 800,
     oldestDays = 8,
     newestDays = 1,
-  } = {}) => {
+    snapshotAt = () => UNCHANGED_SNAPSHOT,
+  }: SeedOptions = {}) => {
     const now = Date.now();
     return prisma.app.create({
       data: {
@@ -125,9 +143,8 @@ describe('rating drop alert (e2e)', () => {
               title: name,
               description: 'desc',
               raw: {},
-              ratingAvg: 4.6,
+              ...snapshotAt(newestDays + index),
               ratingCount,
-              version: '1.0.0',
               capturedAt: new Date(now - (newestDays + index) * DAY_MS),
             }),
           ),
@@ -179,6 +196,76 @@ describe('rating drop alert (e2e)', () => {
     expect(deepened).toHaveLength(2);
     expect(deepened.map((row) => row.dedupeKey)).toContain(
       `rating.dropped:${rated.id}:${today()}:3`,
+    );
+  });
+
+  it('dates the shipped version and names the App Store markets that also fell', async () => {
+    const rated = await seedApp();
+    const daysAgo = (days: number) => new Date(Date.now() - days * DAY_MS);
+    await prisma.appSnapshot.createMany({
+      data: [
+        ['de', 7, 4.6],
+        ['de', 1, 4.2],
+        ['fr', 7, 4.5],
+        ['fr', 1, 4.5],
+        ['gb', 2, 4.6],
+        ['gb', 1, 4.2],
+      ].map(([country, days, ratingAvg]) => ({
+        appId: rated.id,
+        country: country as string,
+        title: 'Rated',
+        description: 'desc',
+        raw: {},
+        ratingAvg: ratingAvg as number,
+        ratingCount: 300,
+        version: '1.0.0',
+        capturedAt: daysAgo(days as number),
+      })),
+    });
+
+    await refresh(rated.id);
+
+    const [drop] = await drops();
+    expect(drop.payload).toMatchObject({
+      version: '1.1.0',
+      release: { version: '1.1.0', releasedOn: today() },
+      markets: [{ country: 'de', from: 4.6, to: 4.2, ratingCount: 300 }],
+    });
+  });
+
+  it('names the release the drop followed, not a hotfix after it', async () => {
+    const HOTFIX_HISTORY: Record<number, [string, number]> = {
+      8: ['1.0.0', 4.6],
+      7: ['1.0.0', 4.6],
+      6: ['1.1.0', 4.6],
+      5: ['1.1.0', 4.55],
+      4: ['1.1.0', 4.5],
+      3: ['1.1.0', 4.45],
+      2: ['1.2.0', 4.42],
+      1: ['1.2.0', 4.4],
+    };
+    const rated = await seedApp({
+      snapshotAt: (daysAgo) => {
+        const [version, ratingAvg] = HOTFIX_HISTORY[daysAgo];
+        return { version, ratingAvg };
+      },
+    });
+    registry.rating = { ratingAvg: 4.3, ratingCount: 840, version: '1.2.0' };
+
+    await refresh(rated.id);
+
+    const sixDaysAgo = new Date(Date.now() - 6 * DAY_MS)
+      .toISOString()
+      .slice(0, 10);
+    const [drop] = await drops();
+    expect(drop.payload).toMatchObject({
+      version: '1.2.0',
+      release: { version: '1.1.0', releasedOn: sixDaysAgo },
+    });
+    const { events } = (await api.get('/alerts/events').expect(200))
+      .body as AlertEventList;
+    expect(events.map((event) => event.sentence)).toContainEqual(
+      expect.stringContaining('since v1.1.0 shipped on'),
     );
   });
 

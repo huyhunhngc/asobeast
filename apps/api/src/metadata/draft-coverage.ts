@@ -39,6 +39,18 @@ export type DraftTarget =
   | { store: typeof Store.APP_STORE; localization: AppStoreLocalization }
   | { store: typeof Store.GOOGLE_PLAY; country: string };
 
+export const draftTargetIn = (
+  app: JudgedApp,
+  market: string,
+  localization: AppStoreLocalization | null,
+): DraftTarget =>
+  app.store === Store.APP_STORE
+    ? {
+        store: Store.APP_STORE,
+        localization: localization ?? defaultLocalizationIn(app, market),
+      }
+    : { store: Store.GOOGLE_PLAY, country: market };
+
 export interface PreviewableKeyword {
   keywordId: string;
   text: string;
@@ -70,6 +82,8 @@ const mergeTexts = (
   ...base,
   title: draft.title ?? base.title,
   subtitle: draft.subtitle ?? base.subtitle,
+  subtitleUnread:
+    base.subtitleUnread === true && (draft.subtitle ?? '').trim() === '',
   summary: draft.shortDescription ?? draft.subtitle ?? base.summary,
   description: draft.description ?? base.description,
 });
@@ -122,7 +136,7 @@ function withAppStoreDraft(
       parseKeywordField(draft.keywordField).phrases,
     );
   }
-  return { listings, localized, keywordFields };
+  return { ...sources, listings, localized, keywordFields };
 }
 
 export function withDraft(
@@ -171,11 +185,16 @@ export function draftMarkets(
   return { judged, waiting };
 }
 
-const verdictOf = (coverage: KeywordCoverage): CoverageVerdict => ({
-  fields: coverage.fields,
-  covered: !coverage.uncovered,
-  wordsSplit: coverage.wordsSplit,
-});
+const verdictOf = (coverage: KeywordCoverage): CoverageVerdict => {
+  const covered =
+    coverage.wordsSplit || coverage.fields.some((field) => field.covered);
+  return {
+    fields: coverage.fields,
+    covered,
+    wordsSplit: coverage.wordsSplit,
+    ...(covered || coverage.uncovered ? {} : { unknown: true }),
+  };
+};
 
 const changeOf = (
   live: CoverageVerdict,

@@ -3,6 +3,7 @@ import {
   ACTION_PRIORITIES,
   ACTION_RULES,
   ACTION_STATUSES,
+  CHANGE_OWNERS,
   DISCOVERY_STATES,
   KEYWORD_BUCKETS,
   KEYWORD_SORTS,
@@ -33,6 +34,11 @@ import { POSITION_BANDS } from "./table/facets";
 import { TREND_WINDOWS } from "./trend-window";
 import { GAP_TABS } from "./gap-lists";
 import {
+  COMPARE_LISTS,
+  compareListParser,
+  RANKINGS_VIEWS,
+  rankingsCompareParsers,
+  rankingsViewParser,
   GAP_SORTS,
   GAP_URL_KEYS,
   gapSortParser,
@@ -40,6 +46,8 @@ import {
   gapTabParser,
   VISIBILITY_VIEWS,
   visibilityViewParser,
+  TOP10_VIEWS,
+  top10ViewParser,
   alertFeedParsers,
   planParam,
   chartParsers,
@@ -70,7 +78,6 @@ import {
   dashboardMetricParser,
   dashboardRangeParser,
   chartViewParser,
-  CHANGE_OWNERS,
   changeDaysParser,
   changeOwnerParser,
   countryParser,
@@ -792,6 +799,17 @@ describe("the gap analysis url state", () => {
     expect(serialize({ visView: "visibility" })).toBe("");
   });
 
+  it("reads the peers view of the top 10 chart and writes nothing for bands", () => {
+    const serialize = createSerializer({ top10: top10ViewParser });
+
+    expect(TOP10_VIEWS).toEqual(["bands", "peers"]);
+    expect(top10ViewParser.parseServerSide("peers")).toBe("peers");
+    expect(top10ViewParser.parseServerSide("median")).toBe("bands");
+    expect(top10ViewParser.parseServerSide(undefined)).toBe("bands");
+    expect(serialize({ top10: "peers" })).toBe("?top10=peers");
+    expect(serialize({ top10: "bands" })).toBe("");
+  });
+
   it("renames the table keys when serialized", () => {
     const serialize = createSerializer(gapTableParsers, {
       urlKeys: GAP_URL_KEYS,
@@ -857,5 +875,31 @@ describe("fieldLeftOutParser", () => {
     for (const value of ["0", "-1", "1.5", "two", ""]) {
       expect(fieldLeftOutParser.parse(value)).toBeNull();
     }
+  });
+});
+
+describe("rankings compare state", () => {
+  it("adds compare as a third positions view", () => {
+    expect(RANKINGS_VIEWS).toEqual(["chart", "days", "compare"]);
+    expect(rankingsViewParser.parse("compare")).toBe("compare");
+  });
+
+  it("reads both compare days as utc dates", () => {
+    expect(rankingsCompareParsers.compareFrom.parse("2026-11-01")).toBe(
+      "2026-11-01",
+    );
+    expect(rankingsCompareParsers.compareTo.parse("2026-13-01")).toBeNull();
+  });
+
+  it("reads the compare list and leaves entered out of the url", () => {
+    const serialize = createSerializer({ compareList: compareListParser });
+
+    expect(COMPARE_LISTS).toEqual(["entered", "left", "ranked", "unranked"]);
+    expect(compareListParser.parse("left")).toBe("left");
+    expect(compareListParser.parse("other")).toBeNull();
+    expect(serialize({ compareList: "unranked" })).toBe(
+      "?compareList=unranked",
+    );
+    expect(serialize({ compareList: "entered" })).toBe("");
   });
 });

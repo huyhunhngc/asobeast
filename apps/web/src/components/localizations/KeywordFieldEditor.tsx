@@ -15,13 +15,15 @@ import {
   readingStorefrontNames,
   type KeywordFieldDraft,
 } from "@/lib/app-localizations";
-import { formatDateTime, formatList } from "@/lib/format";
+import { formatList } from "@/lib/format";
 import { seededFieldDraft } from "@/lib/keyword-field-addition";
 import { localizationName } from "@/lib/localizations";
 import { STORE_CONNECTIONS_PATH } from "@/lib/store-connection-copy";
 import { cn } from "@/lib/utils";
 import { SaveKeywordFieldDialog } from "./SaveKeywordFieldDialog";
 import { useKeywordFieldSave } from "./useKeywordFieldSave";
+import { PhraseText } from "@/components/layout/LocalTime";
+import { momentPart, type Phrase } from "@/lib/moment-phrase";
 
 function KeywordFieldUsage({
   field,
@@ -63,17 +65,14 @@ export function StoreFieldNotice({
 }: {
   sync: AppLocalizationStoreSync | null;
 }) {
+  const imported: Phrase = sync?.at
+    ? ["Imported from App Store Connect · last read ", momentPart(sync.at), "."]
+    : ["Imported from App Store Connect · waiting for its first read."];
   return (
     <>
       <p className="text-caption text-muted-foreground">
-        Imported from App Store Connect
-        {sync?.at ? (
-          <> · last read {formatDateTime(sync.at)}</>
-        ) : (
-          " · waiting for its first read"
-        )}
-        . Edit the keywords there, and this field imports them again with every
-        release. The connection lives in{" "}
+        <PhraseText phrase={imported} /> Edit the keywords there, and this field
+        imports them again with every release. The connection lives in{" "}
         <Link
           href={STORE_CONNECTIONS_PATH}
           className="font-medium text-foreground link-underline"

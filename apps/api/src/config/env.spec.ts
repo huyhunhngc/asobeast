@@ -28,6 +28,24 @@ describe('validateEnv', () => {
   });
 });
 
+describe('PSEUDO_LOCALE', () => {
+  const pseudoLocale = (value?: string) =>
+    validateEnv({ AUTH_SECRET: 'a'.repeat(32), PSEUDO_LOCALE: value })
+      .PSEUDO_LOCALE;
+
+  it.each(['true', 'false'])('accepts %s', (value) => {
+    expect(pseudoLocale(value)).toBe(value);
+  });
+
+  it.each([undefined, '', '  '])('reads %j as not set', (value) => {
+    expect(pseudoLocale(value)).toBeUndefined();
+  });
+
+  it('refuses a value that is neither true nor false', () => {
+    expect(() => pseudoLocale('yes')).toThrow();
+  });
+});
+
 describe('NODE_ENV', () => {
   it('defaults to development', () => {
     expect(validateEnv({ AUTH_SECRET: 'a'.repeat(32) }).NODE_ENV).toBe(
@@ -87,6 +105,34 @@ describe('AI_CALLS_PER_MONTH', () => {
   it.each(['-1', 'abc', '2.5'])('refuses an ai call cap of %s', (value) => {
     expect(() => withCap(value)).toThrow();
   });
+});
+
+describe('REQUEST_STATEMENT_TIMEOUT_MS', () => {
+  const withLimit = (value: string | undefined) =>
+    validateEnv({
+      AUTH_SECRET: 'a'.repeat(32),
+      REQUEST_STATEMENT_TIMEOUT_MS: value,
+    }).REQUEST_STATEMENT_TIMEOUT_MS;
+
+  it.each([undefined, '', '  '])(
+    'limits a request statement to 20 seconds when unset (%p)',
+    (value) => {
+      expect(withLimit(value)).toBe(20_000);
+    },
+  );
+
+  it('reads a limit, and 0 to turn it off', () => {
+    expect(withLimit('30000')).toBe(30_000);
+    expect(withLimit('0')).toBe(0);
+    expect(withLimit('2147483647')).toBe(2_147_483_647);
+  });
+
+  it.each(['-1', 'abc', '1.5', '2147483648'])(
+    'refuses a limit of %s',
+    (value) => {
+      expect(() => withLimit(value)).toThrow();
+    },
+  );
 });
 
 describe('AI_MAX_OUTPUT_TOKENS', () => {
@@ -228,6 +274,7 @@ describe('the cron variables', () => {
     'CRON_AUDIT',
     'CRON_LOCALIZATION_SWEEP',
     'CRON_DISCOVERY',
+    'CRON_STORE_INDEX',
     'CRON_BILLING_RECONCILE',
     'CRON_TRIAL_NOTICES',
     'CRON_APPLE_POPULARITY',
@@ -239,6 +286,7 @@ describe('the cron variables', () => {
     expect(validateEnv(safe).CRON_DAILY).toBe('0 3 * * *');
     expect(validateEnv(safe).CRON_LOCALIZATION_SWEEP).toBe('0 7 * * 1');
     expect(validateEnv(safe).CRON_DISCOVERY).toBe('30 7 * * 1');
+    expect(validateEnv(safe).CRON_STORE_INDEX).toBe('30 0 * * *');
   });
 
   it.each([
@@ -246,6 +294,7 @@ describe('the cron variables', () => {
     'CRON_STORE_STATUS',
     'CRON_LOCALIZATION_SWEEP',
     'CRON_DISCOVERY',
+    'CRON_STORE_INDEX',
   ])('still accepts an empty %s, which removes its schedule', (name) => {
     expect(validateEnv({ ...safe, [name]: '' })[name]).toBe('');
   });

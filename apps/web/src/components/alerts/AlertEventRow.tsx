@@ -3,12 +3,8 @@ import type { AlertEventItem } from "@asobeast/shared";
 import { AppIcon } from "@/components/AppIcon";
 import { Badge } from "@/components/ui/badge";
 import { EVENT_LABELS } from "@/components/settings/alert-event-copy";
-import {
-  formatCountry,
-  formatDateTime,
-  formatUtcClock,
-  storeLabel,
-} from "@/lib/format";
+import { LocalTime } from "@/components/layout/LocalTime";
+import { formatCountry, storeLabel } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { ALERT_EVENT_ICONS, ALERT_TONE_CLASS } from "./alert-event-icons";
 import { alertEventHref } from "./alert-event-href";
@@ -124,13 +120,11 @@ export function AlertEventRow({
           )}
           <Market item={item} />
         </span>
-        <time
-          dateTime={item.occurredAt}
-          title={formatDateTime(item.occurredAt)}
+        <LocalTime
+          value={item.occurredAt}
+          form="clock"
           className={ALERT_ROW_TIME}
-        >
-          {formatUtcClock(item.occurredAt)}
-        </time>
+        />
       </div>
       <AlertSizePill payload={item.payload} className={ALERT_ROW_SIZE} />
     </li>
